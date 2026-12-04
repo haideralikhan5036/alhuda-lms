@@ -2019,9 +2019,21 @@
           tbody.innerHTML = '<tr><td colspan="6" class="p-6 text-center text-slate-400">No students assigned yet.</td></tr>';
         } else {
           tbody.innerHTML = slipData.assigned_students.map(s => {
-            const prorationBadge = s.proration_label
-              ? `<span class="inline-block mt-1 px-1.5 py-0.5 rounded text-[10px] font-bold ${s.is_prorated ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'}">${s.proration_label}</span>`
-              : '';
+            // 2026-12-04 (owner): the proration date text ("29 / 30 Days •
+            // From ...") is NOT shown in the modal schedule cell — it
+            // appeared twice there (parenthetical inside schedule_text AND
+            // the badge below it) and the owner said it is not needed. The
+            // join date stays under the student name and "Prorated: X / Y
+            // PKR" stays in the rate column, so nothing about the money is
+            // lost. The print/PDF layout keeps its approved one-line label
+            // (see _slipPrintSchedule). Strip with the proration_label-aware
+            // match, not a regex — the label itself contains parentheses.
+            const schedOnly = (() => {
+              let t = String(s.schedule_text || '');
+              const tail = s.proration_label ? `(${s.proration_label})` : '';
+              if (tail && t.endsWith(tail)) t = t.slice(0, t.length - tail.length).trim();
+              return t || '—';
+            })();
             const fullMonthlyRate = s.full_monthly_rate || (s.base_rate + (s.increment || 0));
             return `
               <tr class="hover:bg-slate-50">
@@ -2032,8 +2044,7 @@
                 </td>
                 <td class="p-2.5 font-bold text-brandDark">${s.course_label}</td>
                 <td class="p-2.5 text-slate-600 text-xs">
-                  <div>${s.schedule_text}</div>
-                  ${prorationBadge}
+                  <div>${schedOnly}</div>
                 </td>
                 <td class="p-2.5 font-mono text-slate-500 text-xs">
                   <div>${s.base_rate} ${s.increment > 0 ? '+ ' + s.increment : ''} PKR</div>
