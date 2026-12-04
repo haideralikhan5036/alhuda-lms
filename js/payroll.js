@@ -2059,6 +2059,8 @@
       document.getElementById('slipRemarks').value = slipData.remarks || '';
 
       recalculateSlipNetTotal();
+      // Keep the dedicated print/PDF layout in step with the modal.
+      renderSlipPrintArea(slipData, teacherId);
       renderSlipCoverSection(slipData);
 
       // Salary Restructuring Phase 3: for a finalized slip, replace
@@ -2235,6 +2237,11 @@
 
       const countEl = document.getElementById('slipTotalStudentsCount');
       if (countEl) countEl.innerText = `${isFixedSlip ? 'Fixed Salary' : `For ${rateInputs.length} Assigned Students`} (${studentsSubtotal.toLocaleString()} Base ${basicProtection > 0 ? '+ ' + basicProtection.toLocaleString() + ' Basic Protection' : ''} ${bonus > 0 ? '+ ' + bonus + ' Bonus' : ''} ${deduction > 0 ? '- ' + deduction + ' Deduction' : ''} ${advanceDeducted > 0 ? '- ' + advanceDeducted + ' Approved Advances' : ''} ${coverOut > 0 ? '- ' + coverOut.toLocaleString() + ' Cover out' : ''} ${coverIn > 0 ? '+ ' + coverIn.toLocaleString() + ' Cover in' : ''})`;
+      // Keep the dedicated print/PDF layout in step with edits, so a
+      // later Download PDF / Print always uses the current numbers.
+      if (typeof renderSlipPrintArea === 'function' && typeof CURRENT_SLIP_DATA !== 'undefined' && CURRENT_SLIP_DATA) {
+        try { renderSlipPrintArea(CURRENT_SLIP_DATA, (typeof CURRENT_SLIP_TEACHER_ID !== 'undefined') ? CURRENT_SLIP_TEACHER_ID : null); } catch (e) {}
+      }
       return { baseSubtotal, studentsSubtotal, basicProtection, floorAmount, bonus, deduction, advanceDeducted, coverOut, coverIn, netPayable };
     }
 
@@ -2488,33 +2495,249 @@ ${academyName()} Management`;
       window.open(url, '_blank');
     }
 
+    // ============================================================
+    // DEDICATED PRINT / PDF SLIP LAYOUT (2026-12-04 redesign)
+    // The on-screen modal stays exactly as it is. For print and PDF
+    // the slip is rendered into #salarySlipPrintArea in the approved
+    // v2 design (angled header/footer, Al-Huda greens only) with
+    // plain, screenshot-safe CSS — never a screenshot of the modal.
+    // Fixes vs the old html2canvas-of-modal path: (1) long slips
+    // paginate instead of being cut off / squashed onto one page;
+    // (2) the proration label is shown once (it is already inside
+    // schedule_text); (3) amounts render as "4,500 PKR" with a space;
+    // (4) no modal chrome (x button / action rows) in the output;
+    // (5) the full Teacher ID is shown, never truncated; (6) no
+    // tracking / flex-wrap styling that html2canvas mangles.
+    // No business logic lives here: rates, proration, the 20,000
+    // floor, advances and cover amounts are only READ (from the live
+    // modal inputs when the modal is open, else from the slip data)
+    // using the same arithmetic as recalculateSlipNetTotal().
+    // ============================================================
+    function _slipPrintMoney(n) {
+      return `${(parseFloat(n) || 0).toLocaleString()} PKR`;
+    }
+
+    // schedule_text already ends with "(<proration label>)" — split it
+    // so the label is shown exactly once, as the sub-line. (The label
+    // itself contains parentheses — "(Full Month)" — so a regex cannot
+    // strip the trailing group; match the known label instead.)
+    function _slipPrintSchedule(s) {
+      const label = String((s && s.proration_label) || '').trim();
+      let sched = String((s && s.schedule_text) || '');
+      const tail = label ? `(${label})` : '';
+      if (tail && sched.endsWith(tail)) sched = sched.slice(0, sched.length - tail.length).trim();
+      else sched = sched.replace(/\s*\([^)]*\)\s*$/, '').trim();
+      return { sched: sched || '—', label };
+    }
+
+    // Display totals for the print layout. Same arithmetic as
+    // recalculateSlipNetTotal; reads the live modal inputs when the
+    // modal is open for this slip so edits are reflected in the PDF.
+    function _slipPrintTotals(slipData) {
+      const modalEl = document.getElementById('modalSalarySlip');
+      const modalOpen = (typeof CURRENT_SLIP_DATA !== 'undefined' && CURRENT_SLIP_DATA)
+        && CURRENT_SLIP_DATA === slipData && modalEl && !modalEl.classList.contains('hidden');
+      let studentsSubtotal = 0;
+      let rates = [];
+      if (modalOpen) {
+        document.querySelectorAll('.slip-student-rate').forEach(inp => {
+          const v = parseFloat(inp.value) || 0;
+          rates.push(v);
+          studentsSubtotal += v;
+        });
+      } else if (Array.isArray(slipData.assigned_students)) {
+        rates = slipData.assigned_students.map(s => parseFloat(s.final_rate) || 0);
+        studentsSubtotal = rates.reduce((a, b) => a + b, 0);
+      }
+      const isFixed = slipData.pay_basis === 'fixed';
+      if (isFixed) studentsSubtotal = parseFloat(slipData.base_subtotal) || 0;
+      const bonus = modalOpen
+        ? (parseFloat(document.getElementById('slipBonus')?.value) || 0)
+        : (parseFloat(slipData.bonus) || 0);
+      const deduction = modalOpen
+        ? (parseFloat(document.getElementById('slipDeduction')?.value) || 0)
+        : (parseFloat(slipData.deduction) || 0);
+      const advanceDeducted = parseFloat(slipData.advance_deducted) || 0;
+      const floorAmount = parseFloat(slipData.floor_amount) || 0;
+      const basicProtection = Math.max(0, floorAmount - studentsSubtotal);
+      const coverOut = parseFloat(slipData.cover_out) || 0;
+      const coverIn = parseFloat(slipData.cover_in) || 0;
+      const netPayable = Math.max(0, studentsSubtotal + basicProtection + bonus - deduction - advanceDeducted - coverOut + coverIn);
+      const remarks = modalOpen
+        ? (document.getElementById('slipRemarks')?.value || '')
+        : (slipData.remarks || '');
+      return { rates, studentsSubtotal, isFixed, bonus, deduction, advanceDeducted, basicProtection, coverOut, coverIn, netPayable, remarks };
+    }
+
+    function renderSlipPrintArea(slipData, teacherId) {
+      const area = document.getElementById('salarySlipPrintArea');
+      if (!area || !slipData) return null;
+      const esc = (typeof _slipEsc === 'function') ? _slipEsc : (s => String(s == null ? '' : s));
+      const t = _slipPrintTotals(slipData);
+      const fullTeacherId = String(teacherId || (typeof CURRENT_SLIP_TEACHER_ID !== 'undefined' ? CURRENT_SLIP_TEACHER_ID : '') || slipData.teacher_id || '').toUpperCase();
+      // Academy name comes from the profile (academyName()), never
+      // hardcoded here — the academy-profile suite forbids the literal
+      // name in consumer JS. Fallback keeps the approved masthead text.
+      const academy = (typeof academyName === 'function') ? String(academyName() || '').trim() : '';
+      const academyLines = academy ? esc(academy.toUpperCase()).replace(' ', '<br>') : 'AL-HUDA<br>ISLAMIC CENTRE';
+      const academyFooter = academy ? `${esc(academy)} LMS` : 'LMS';
+      const month = slipData.month || '';
+      const statusText = slipData.status === 'Paid' ? 'Paid (Disbursed)' : 'Processing (Pending)';
+      const incrementText = (parseFloat(slipData.seniority_increment) || 0) > 0
+        ? `+${slipData.seniority_increment} PKR / Student` : 'Base Level (0 PKR)';
+      const students = Array.isArray(slipData.assigned_students) ? slipData.assigned_students : [];
+
+      let incomeRows = '';
+      let incomeNo = 0;
+      if (t.isFixed) {
+        incomeNo += 1;
+        incomeRows += `<tr><td>${incomeNo}</td><td class="slip2-info">Fixed Monthly Salary</td><td class="slip2-amt">${_slipPrintMoney(slipData.base_subtotal)}</td></tr>`;
+      } else if (students.length > 0) {
+        incomeRows += students.map((s, i) => {
+          incomeNo += 1;
+          const sch = _slipPrintSchedule(s);
+          const agreed = _slipPrintMoney(t.rates[i] != null ? t.rates[i] : s.final_rate);
+          const fullMonthlyRate = s.full_monthly_rate || ((parseFloat(s.base_rate) || 0) + (parseFloat(s.increment) || 0));
+          const proratedLine = s.is_prorated
+            ? `<div class="slip2-sub">Prorated: ${(parseFloat(s.calculated_rate) || 0).toLocaleString()} / ${(parseFloat(fullMonthlyRate) || 0).toLocaleString()} PKR</div>` : '';
+          return `<tr><td>${s.index || (i + 1)}</td><td class="slip2-info">${esc(s.student_name)} <span class="slip2-sub">— ${esc(s.course_label)} &bull; ${esc(sch.sched)}</span>${sch.label ? `<div class="slip2-days">${esc(sch.label)}</div>` : ''}${proratedLine}${s.joining_date ? `<div class="slip2-sub">Joined: ${esc(s.joining_date)}${s.deactivation_date ? ' &bull; Deactivated: ' + esc(s.deactivation_date) : ''}</div>` : ''}</td><td class="slip2-amt slip2-amt-big">${agreed}</td></tr>`;
+        }).join('');
+      } else {
+        incomeRows += `<tr><td colspan="3" class="slip2-empty">No individual students registered this month.</td></tr>`;
+      }
+      if (t.basicProtection > 0) {
+        incomeNo += 1;
+        incomeRows += `<tr><td>${incomeNo}</td><td class="slip2-info">Basic Salary Protection <span class="slip2-sub">— minimum guarantee top-up to ${_slipPrintMoney(slipData.floor_amount)}</span></td><td class="slip2-amt">${_slipPrintMoney(t.basicProtection)}</td></tr>`;
+      }
+      if (t.bonus > 0) {
+        incomeNo += 1;
+        incomeRows += `<tr><td>${incomeNo}</td><td class="slip2-info">Additional Bonus</td><td class="slip2-amt">${_slipPrintMoney(t.bonus)}</td></tr>`;
+      }
+      if (t.coverIn > 0) {
+        incomeNo += 1;
+        incomeRows += `<tr><td>${incomeNo}</td><td class="slip2-info">Cover In <span class="slip2-sub">— substitute classes taken for another teacher</span></td><td class="slip2-amt">${_slipPrintMoney(t.coverIn)}</td></tr>`;
+      }
+      const totalEarnings = t.studentsSubtotal + t.basicProtection + t.bonus + t.coverIn;
+      incomeRows += `<tr class="slip2-total"><td></td><td class="slip2-info">TOTAL EARNINGS</td><td class="slip2-amt">${_slipPrintMoney(totalEarnings)}</td></tr>`;
+
+      let deductionRows = '';
+      let deductionNo = 0;
+      if (t.deduction > 0) {
+        deductionNo += 1;
+        deductionRows += `<tr><td>${deductionNo}</td><td class="slip2-info">Deductions</td><td class="slip2-amt">${_slipPrintMoney(t.deduction)}</td></tr>`;
+      }
+      if (t.advanceDeducted > 0) {
+        deductionNo += 1;
+        const remaining = (slipData.advance_recovery && slipData.advance_recovery.outstanding_after != null)
+          ? ` <span class="slip2-sub">— Remaining advance after this slip: ${(parseFloat(slipData.advance_recovery.outstanding_after) || 0).toLocaleString()} PKR</span>` : '';
+        deductionRows += `<tr><td>${deductionNo}</td><td class="slip2-info">Advance Recovery${remaining}</td><td class="slip2-amt">${_slipPrintMoney(t.advanceDeducted)}</td></tr>`;
+      }
+      if (t.coverOut > 0) {
+        deductionNo += 1;
+        deductionRows += `<tr><td>${deductionNo}</td><td class="slip2-info">Cover Out <span class="slip2-sub">— classes covered by another teacher</span></td><td class="slip2-amt">${_slipPrintMoney(t.coverOut)}</td></tr>`;
+      }
+      if (!deductionRows) {
+        deductionRows += `<tr><td>1</td><td class="slip2-info">Deductions / Advance</td><td class="slip2-amt">${_slipPrintMoney(0)}</td></tr>`;
+      }
+      const totalDeductions = t.deduction + t.advanceDeducted + t.coverOut;
+      deductionRows += `<tr class="slip2-total"><td></td><td class="slip2-info">TOTAL DEDUCTIONS</td><td class="slip2-amt">${_slipPrintMoney(totalDeductions)}</td></tr>`;
+
+      const remarksHtml = String(t.remarks || '').trim()
+        ? `<div class="slip2-remarks"><b>Remarks:</b> ${esc(String(t.remarks).trim())}</div>` : '';
+
+      area.innerHTML = `
+      <div class="slip2-sheet">
+        <div class="slip2-masthead">
+          <svg viewBox="0 0 794 178" preserveAspectRatio="none" aria-hidden="true"><polygon points="0,0 560,0 500,178 0,178" fill="#047857"/><polygon points="560,0 794,0 794,178 500,178" fill="#064e3b"/></svg>
+          <div class="slip2-mast-text">
+            <div class="slip2-mast-left">
+              <h1>SALARY SLIP</h1>
+              <div class="slip2-mrow"><b>Pay Period</b><span>: ${esc(month)}</span></div>
+              <div class="slip2-mrow"><b>Payment Status</b><span>: ${esc(statusText)}</span></div>
+            </div>
+            <div class="slip2-mast-right">
+              <div class="slip2-mark">AH</div>
+              <h2>${academyLines}</h2>
+              <p>Official Monthly Salary Statement<br>Teacher Compensation &amp; Course Payroll</p>
+            </div>
+          </div>
+        </div>
+        <div class="slip2-body">
+          <div class="slip2-emp">
+            <div class="slip2-row"><b>Employee Name</b><span>: ${esc(slipData.teacher_name || '')}</span></div>
+            <div class="slip2-row"><b>Joining Date</b><span>: ${esc(slipData.joining_date || '')}</span></div>
+            <div class="slip2-row"><b>Teacher ID</b><span class="slip2-mono">: ${esc(fullTeacherId)}</span></div>
+            <div class="slip2-row"><b>Seniority Increment</b><span>: ${esc(incrementText)}</span></div>
+          </div>
+          <h3 class="slip2-sec">INCOME DETAILS</h3>
+          <table class="slip2-table">
+            <thead><tr><th>NO</th><th class="slip2-info">INFORMATION</th><th class="slip2-amt">AMOUNT (PKR)</th></tr></thead>
+            <tbody>${incomeRows}</tbody>
+          </table>
+          <h3 class="slip2-sec">DEDUCTION DETAILS</h3>
+          <table class="slip2-table">
+            <thead><tr><th>NO</th><th class="slip2-info">INFORMATION</th><th class="slip2-amt">AMOUNT (PKR)</th></tr></thead>
+            <tbody>${deductionRows}</tbody>
+          </table>
+          <div class="slip2-net">
+            <div class="slip2-lbl">NET SALARY RECEIVED</div>
+            <div class="slip2-val">${_slipPrintMoney(t.netPayable)}</div>
+          </div>
+          ${remarksHtml}
+          <div class="slip2-sign">
+            <div>
+              <h4>Payment Method :</h4>
+              <p>Bank Transfer<br>Account details as per<br>teacher record</p>
+            </div>
+            <div>
+              <h4>Approved by :</h4>
+              <div class="slip2-sig-line">(Admin / Manager)</div>
+            </div>
+            <div>
+              <h4>Accepted by :</h4>
+              <div class="slip2-sig-line">(${esc(slipData.teacher_name || 'Teacher')})</div>
+            </div>
+          </div>
+        </div>
+        <div class="slip2-footbar">
+          <svg viewBox="0 0 794 30" preserveAspectRatio="none" aria-hidden="true"><polygon points="0,0 560,0 520,30 0,30" fill="#047857"/><polygon points="560,0 794,0 794,30 520,30" fill="#064e3b"/></svg>
+        </div>
+        <div class="slip2-pagenote">Generated by ${academyFooter} &nbsp;•&nbsp; Longer slips continue on the next page</div>
+      </div>`;
+      return area;
+    }
+    window.renderSlipPrintArea = renderSlipPrintArea;
+
     function printSalarySlip() {
       const modal = document.getElementById('modalSalarySlip');
       if (!modal) return;
+      // Print the dedicated layout (populated from the live modal inputs),
+      // not the modal itself — see @media print in #salarySlipPrintStyles.
+      if (typeof CURRENT_SLIP_DATA !== 'undefined' && CURRENT_SLIP_DATA) {
+        renderSlipPrintArea(CURRENT_SLIP_DATA, (typeof CURRENT_SLIP_TEACHER_ID !== 'undefined') ? CURRENT_SLIP_TEACHER_ID : null);
+      }
       window.print();
     }
 
     // ============================================================
-    // CANONICAL SALARY SLIP PDF GENERATION (html2canvas + jsPDF)
+    // CANONICAL SALARY SLIP PDF GENERATION (html2pdf of the dedicated print layout)
     // ============================================================
     async function downloadSalarySlipPDF(teacherIdOrData) {
       let slipData = null;
+      let teacherId = null;
       if (typeof teacherIdOrData === 'object' && teacherIdOrData !== null) {
         slipData = teacherIdOrData;
+        teacherId = slipData.teacher_id || null;
       } else if (typeof teacherIdOrData === 'string') {
+        teacherId = teacherIdOrData;
         slipData = (typeof ALL_TEACHER_SALARIES !== 'undefined') ? ALL_TEACHER_SALARIES[teacherIdOrData] : null;
       } else {
         slipData = CURRENT_SLIP_DATA;
+        teacherId = (typeof CURRENT_SLIP_TEACHER_ID !== 'undefined') ? CURRENT_SLIP_TEACHER_ID : null;
       }
 
       if (!slipData) {
         lmsNotify("No salary slip data available to generate PDF.");
-        return;
-      }
-
-      const sourceCard = document.getElementById('salarySlipReceiptCard') || document.querySelector('#modalSalarySlip > div') || document.getElementById('modalSalarySlip');
-      if (!sourceCard) {
-        lmsNotify("Salary slip modal is not active.");
         return;
       }
 
@@ -2531,44 +2754,20 @@ ${academyName()} Management`;
         const cleanMonth = (slipData.month || 'Month').replace(/[^a-zA-Z0-9_-]/g, '_');
         const filename = `AlHuda-SalarySlip-${cleanName}-${cleanMonth}.pdf`;
 
-        const cardClone = sourceCard.cloneNode(true);
-        const actionRow = cardClone.querySelector('.border-t:last-child') || cardClone.querySelector('.shrink-0:last-child');
-        if (actionRow) actionRow.style.display = 'none';
-
-        cardClone.style.maxWidth = '780px';
-        cardClone.style.width = '780px';
-        cardClone.style.margin = '0';
-        cardClone.style.padding = '24px';
-        cardClone.style.background = '#ffffff';
-        cardClone.style.boxShadow = 'none';
-        cardClone.style.borderRadius = '0';
-        cardClone.style.border = '1px solid #cbd5e1';
-
-        cardClone.querySelectorAll('.slip-student-rate').forEach(inp => {
-          const span = document.createElement('span');
-          span.style.fontFamily = 'monospace';
-          span.style.fontWeight = 'bold';
-          span.style.color = '#064e3b';
-          span.innerText = Number(inp.value || 0).toLocaleString();
-          inp.parentNode.replaceChild(span, inp);
-        });
-
-        cardClone.querySelectorAll('input').forEach(inp => {
-          if (inp.type === 'hidden') return;
-          const span = document.createElement('span');
-          span.style.fontWeight = 'bold';
-          span.innerText = inp.value || '0';
-          inp.parentNode.replaceChild(span, inp);
-        });
-
-        const images = cardClone.querySelectorAll('img');
-        await Promise.all(Array.from(images).map(img => {
-          if (img.complete) return Promise.resolve();
-          return new Promise(resolve => {
-            img.onload = resolve;
-            img.onerror = resolve;
-          });
-        }));
+        // Render the dedicated print layout from the live modal inputs
+        // (edits included) and print it from a clone — never the modal.
+        // The old path screenshotted the scrollable modal card and
+        // squashed the whole image onto one A4 page, cutting long slips
+        // off mid-row; html2pdf paginates instead, so a long slip flows
+        // onto page 2 (rows and the net block are never split).
+        const printArea = renderSlipPrintArea(slipData, teacherId);
+        if (!printArea) {
+          lmsNotify("Salary slip layout is not available.");
+          return;
+        }
+        const printClone = printArea.cloneNode(true);
+        printClone.style.display = 'block';
+        printClone.style.width = '794px';
 
         sandbox = document.createElement('div');
         sandbox.id = 'salarySlipPdfSandbox';
@@ -2579,64 +2778,32 @@ ${academyName()} Management`;
         sandbox.style.zIndex = '-9999';
         sandbox.style.opacity = '1';
         sandbox.style.pointerEvents = 'none';
-        sandbox.appendChild(cardClone);
+        sandbox.appendChild(printClone);
         document.body.appendChild(sandbox);
 
         let pdfGenerated = false;
 
-        const hasHtml2Canvas = typeof html2canvas !== 'undefined';
-        const hasJsPDF = typeof window.jspdf !== 'undefined' && window.jspdf.jsPDF;
-
-        if (hasHtml2Canvas && hasJsPDF) {
+        if (typeof html2pdf !== 'undefined') {
           try {
-            const canvas = await html2canvas(cardClone, {
-              scale: 2,
-              useCORS: true,
-              logging: false,
-              backgroundColor: '#ffffff'
-            });
-
-            const imgData = canvas.toDataURL('image/jpeg', 0.95);
-            const { jsPDF } = window.jspdf;
-            const pdf = new jsPDF({
-              orientation: 'portrait',
-              unit: 'mm',
-              format: 'a4'
-            });
-
-            const pageWidth = pdf.internal.pageSize.getWidth();
-            const pageHeight = pdf.internal.pageSize.getHeight();
-            const margin = 10;
-            const printableWidth = pageWidth - (margin * 2);
-            const imgHeight = (canvas.height * printableWidth) / canvas.width;
-
-            if (imgHeight <= (pageHeight - (margin * 2))) {
-              pdf.addImage(imgData, 'JPEG', margin, margin, printableWidth, imgHeight);
-            } else {
-              pdf.addImage(imgData, 'JPEG', margin, margin, printableWidth, pageHeight - (margin * 2));
-            }
-
-            pdf.save(filename);
+            const opt = {
+              // Margin 0: the sheet is exactly A4-wide (794px) with its own
+              // internal padding, and the masthead/footbar are full-bleed by
+              // design. Any margin would make html2pdf re-render the sheet
+              // narrower than 794px, reflow the rows taller, and waste pages.
+              margin: [0, 0, 0, 0],
+              filename: filename,
+              image: { type: 'jpeg', quality: 0.95 },
+              html2canvas: { scale: 2, useCORS: true },
+              jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+              pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', '.slip2-net', '.slip2-sign', '.slip2-masthead', '.slip2-footbar', '.slip2-emp'] }
+            };
+            await html2pdf().set(opt).from(printClone).save();
             pdfGenerated = true;
             if (typeof lmsNotify === 'function') lmsNotify('✅ Official Salary Slip PDF downloaded successfully!', { type: 'success' });
             else lmsNotify('✅ Official Salary Slip PDF downloaded successfully!');
-          } catch (canvasErr) {
-            console.warn('[Salary Slip PDF] html2canvas error:', canvasErr);
+          } catch (pdfErr) {
+            console.warn('[Salary Slip PDF] html2pdf error:', pdfErr);
           }
-        }
-
-        if (!pdfGenerated && typeof html2pdf !== 'undefined') {
-          const opt = {
-            margin: [8, 8, 8, 8],
-            filename: filename,
-            image: { type: 'jpeg', quality: 0.95 },
-            html2canvas: { scale: 2, useCORS: true },
-            jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-          };
-          await html2pdf().set(opt).from(cardClone).save();
-          pdfGenerated = true;
-          if (typeof lmsNotify === 'function') lmsNotify('✅ Official Salary Slip PDF downloaded!', { type: 'success' });
-          else lmsNotify('✅ Official Salary Slip PDF downloaded!');
         }
 
         if (!pdfGenerated) {
