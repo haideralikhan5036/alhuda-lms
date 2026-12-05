@@ -2025,8 +2025,9 @@
             // the badge below it) and the owner said it is not needed. The
             // join date stays under the student name and "Prorated: X / Y
             // PKR" stays in the rate column, so nothing about the money is
-            // lost. The print/PDF layout keeps its approved one-line label
-            // (see _slipPrintSchedule). Strip with the proration_label-aware
+            // lost. The print/PDF layout is category-wise (see
+            // _slipPrintGroups): a prorated student gets its own line
+            // marked Prorated. Strip with the proration_label-aware
             // match, not a regex — the label itself contains parentheses.
             const schedOnly = (() => {
               let t = String(s.schedule_text || '');
@@ -2507,18 +2508,22 @@ ${academyName()} Management`;
     }
 
     // ============================================================
-    // DEDICATED PRINT / PDF SLIP LAYOUT (2026-12-04 redesign)
+    // CATEGORY-WISE PRINT / PDF SLIP LAYOUT (2026-12-05 v3, owner-approved)
     // The on-screen modal stays exactly as it is. For print and PDF
     // the slip is rendered into #salarySlipPrintArea in the approved
-    // v2 design (angled header/footer, Al-Huda greens only) with
-    // plain, screenshot-safe CSS — never a screenshot of the modal.
+    // v3 design (category-wise rows, real logo, theme greens as
+    // accents only) with plain, screenshot-safe CSS — never a
+    // screenshot of the modal. One line per category (course + rate):
+    // count x rate = amount. A differently-rated (e.g. prorated)
+    // student splits into its own line marked Prorated.
     // Fixes vs the old html2canvas-of-modal path: (1) long slips
     // paginate instead of being cut off / squashed onto one page;
-    // (2) the proration label is shown once (it is already inside
-    // schedule_text); (3) amounts render as "4,500 PKR" with a space;
-    // (4) no modal chrome (x button / action rows) in the output;
-    // (5) the full Teacher ID is shown, never truncated; (6) no
-    // tracking / flex-wrap styling that html2canvas mangles.
+    // (2) amounts render as "4,500 PKR" with a space; (3) no modal
+    // chrome (x button / action rows) in the output; (4) the full
+    // Teacher ID is shown, never truncated; (5) the page's global
+    // font rules are reset inside the print CSS (see
+    // #salarySlipPrintStyles) so html2canvas cannot jam words
+    // together (live PDF 2026-12-04: "SALARYSLIP").
     // No business logic lives here: rates, proration, the 20,000
     // floor, advances and cover amounts are only READ (from the live
     // modal inputs when the modal is open, else from the slip data)
@@ -2528,17 +2533,35 @@ ${academyName()} Management`;
       return `${(parseFloat(n) || 0).toLocaleString()} PKR`;
     }
 
-    // schedule_text already ends with "(<proration label>)" — split it
-    // so the label is shown exactly once, as the sub-line. (The label
-    // itself contains parentheses — "(Full Month)" — so a regex cannot
-    // strip the trailing group; match the known label instead.)
-    function _slipPrintSchedule(s) {
-      const label = String((s && s.proration_label) || '').trim();
-      let sched = String((s && s.schedule_text) || '');
-      const tail = label ? `(${label})` : '';
-      if (tail && sched.endsWith(tail)) sched = sched.slice(0, sched.length - tail.length).trim();
-      else sched = sched.replace(/\s*\([^)]*\)\s*$/, '').trim();
-      return { sched: sched || '—', label };
+    function _slipPrintNum(n) {
+      return (parseFloat(n) || 0).toLocaleString();
+    }
+
+    // Group assigned students by (course_label, final_rate), in
+    // first-appearance order. Rates come from the live modal inputs
+    // when the modal is open (t.rates, aligned by index), else from
+    // each student's final_rate. A prorated student has a different
+    // final_rate, so it naturally splits into its own group; a group
+    // is marked prorated when any of its students is prorated.
+    function _slipPrintGroups(slipData, t) {
+      const students = Array.isArray(slipData.assigned_students) ? slipData.assigned_students : [];
+      const groups = [];
+      const byKey = {};
+      students.forEach((s, i) => {
+        const rate = (t.rates && t.rates[i] != null) ? t.rates[i] : (parseFloat(s.final_rate) || 0);
+        const course = String(s.course_label || 'Course');
+        const key = course + '|' + rate;
+        let g = byKey[key];
+        if (!g) {
+          g = { course, rate, count: 0, prorated: false, amount: 0 };
+          byKey[key] = g;
+          groups.push(g);
+        }
+        g.count += 1;
+        g.amount += rate;
+        if (s.is_prorated) g.prorated = true;
+      });
+      return groups;
     }
 
     // Display totals for the print layout. Same arithmetic as
@@ -2588,12 +2611,13 @@ ${academyName()} Management`;
       const fullTeacherId = String(teacherId || (typeof CURRENT_SLIP_TEACHER_ID !== 'undefined' ? CURRENT_SLIP_TEACHER_ID : '') || slipData.teacher_id || '').toUpperCase();
       // Academy name comes from the profile (academyName()), never
       // hardcoded here — the academy-profile suite forbids the literal
-      // name in consumer JS. Fallback keeps the approved masthead text.
+      // name in consumer JS. Fallback keeps the approved header text.
       const academy = (typeof academyName === 'function') ? String(academyName() || '').trim() : '';
-      const academyLines = academy ? esc(academy.toUpperCase()).replace(' ', '<br>') : 'AL-HUDA<br>ISLAMIC CENTRE';
+      const academyNameU = academy ? esc(academy.toUpperCase()) : 'AL-HUDA ISLAMIC CENTRE';
       const academyFooter = academy ? `${esc(academy)} LMS` : 'LMS';
       const month = slipData.month || '';
-      const statusText = slipData.status === 'Paid' ? 'Paid (Disbursed)' : 'Processing (Pending)';
+      const isPaid = slipData.status === 'Paid';
+      const statusText = isPaid ? 'Paid (Disbursed)' : 'Processing (Pending)';
       const incrementText = (parseFloat(slipData.seniority_increment) || 0) > 0
         ? `+${slipData.seniority_increment} PKR / Student` : 'Base Level (0 PKR)';
       const students = Array.isArray(slipData.assigned_students) ? slipData.assigned_students : [];
@@ -2602,118 +2626,106 @@ ${academyName()} Management`;
       let incomeNo = 0;
       if (t.isFixed) {
         incomeNo += 1;
-        incomeRows += `<tr><td>${incomeNo}</td><td class="slip2-info">Fixed Monthly Salary</td><td class="slip2-amt">${_slipPrintMoney(slipData.base_subtotal)}</td></tr>`;
+        incomeRows += `<tr><td>${incomeNo}</td><td class="slip3-cat">Fixed Monthly Salary</td><td class="slip3-ctr"></td><td class="slip3-num"></td><td class="slip3-num">${_slipPrintNum(slipData.base_subtotal)}</td></tr>`;
       } else if (students.length > 0) {
-        incomeRows += students.map((s, i) => {
+        const groups = _slipPrintGroups(slipData, t);
+        incomeRows += groups.map(g => {
           incomeNo += 1;
-          const sch = _slipPrintSchedule(s);
-          const agreed = _slipPrintMoney(t.rates[i] != null ? t.rates[i] : s.final_rate);
-          const fullMonthlyRate = s.full_monthly_rate || ((parseFloat(s.base_rate) || 0) + (parseFloat(s.increment) || 0));
-          const proratedLine = s.is_prorated
-            ? `<div class="slip2-sub">Prorated: ${(parseFloat(s.calculated_rate) || 0).toLocaleString()} / ${(parseFloat(fullMonthlyRate) || 0).toLocaleString()} PKR</div>` : '';
-          return `<tr><td>${s.index || (i + 1)}</td><td class="slip2-info">${esc(s.student_name)} <span class="slip2-sub">— ${esc(s.course_label)} &bull; ${esc(sch.sched)}</span>${sch.label ? `<div class="slip2-days">${esc(sch.label)}</div>` : ''}${proratedLine}${s.joining_date ? `<div class="slip2-sub">Joined: ${esc(s.joining_date)}${s.deactivation_date ? ' &bull; Deactivated: ' + esc(s.deactivation_date) : ''}</div>` : ''}</td><td class="slip2-amt slip2-amt-big">${agreed}</td></tr>`;
+          const tag = g.prorated ? ' <span class="slip3-prorated">Prorated</span>' : '';
+          return `<tr><td>${incomeNo}</td><td class="slip3-cat">${esc(g.course)}${tag}</td><td class="slip3-ctr">${g.count}</td><td class="slip3-num">${_slipPrintNum(g.rate)}</td><td class="slip3-num">${_slipPrintNum(g.amount)}</td></tr>`;
         }).join('');
       } else {
-        incomeRows += `<tr><td colspan="3" class="slip2-empty">No individual students registered this month.</td></tr>`;
+        incomeRows += `<tr><td colspan="5" class="slip3-none">No individual students registered this month.</td></tr>`;
       }
       if (t.basicProtection > 0) {
         incomeNo += 1;
-        incomeRows += `<tr><td>${incomeNo}</td><td class="slip2-info">Basic Salary Protection <span class="slip2-sub">— minimum guarantee top-up to ${_slipPrintMoney(slipData.floor_amount)}</span></td><td class="slip2-amt">${_slipPrintMoney(t.basicProtection)}</td></tr>`;
+        incomeRows += `<tr><td>${incomeNo}</td><td class="slip3-cat">Basic Salary Protection <span class="slip3-sub">— minimum guarantee top-up to ${_slipPrintMoney(slipData.floor_amount)}</span></td><td class="slip3-ctr"></td><td class="slip3-num"></td><td class="slip3-num">${_slipPrintNum(t.basicProtection)}</td></tr>`;
       }
       if (t.bonus > 0) {
         incomeNo += 1;
-        incomeRows += `<tr><td>${incomeNo}</td><td class="slip2-info">Additional Bonus</td><td class="slip2-amt">${_slipPrintMoney(t.bonus)}</td></tr>`;
+        incomeRows += `<tr><td>${incomeNo}</td><td class="slip3-cat">Additional Bonus</td><td class="slip3-ctr"></td><td class="slip3-num"></td><td class="slip3-num">${_slipPrintNum(t.bonus)}</td></tr>`;
       }
       if (t.coverIn > 0) {
         incomeNo += 1;
-        incomeRows += `<tr><td>${incomeNo}</td><td class="slip2-info">Cover In <span class="slip2-sub">— substitute classes taken for another teacher</span></td><td class="slip2-amt">${_slipPrintMoney(t.coverIn)}</td></tr>`;
+        incomeRows += `<tr><td>${incomeNo}</td><td class="slip3-cat">Cover In <span class="slip3-sub">— substitute classes taken for another teacher</span></td><td class="slip3-ctr"></td><td class="slip3-num"></td><td class="slip3-num">${_slipPrintNum(t.coverIn)}</td></tr>`;
       }
       const totalEarnings = t.studentsSubtotal + t.basicProtection + t.bonus + t.coverIn;
-      incomeRows += `<tr class="slip2-total"><td></td><td class="slip2-info">TOTAL EARNINGS</td><td class="slip2-amt">${_slipPrintMoney(totalEarnings)}</td></tr>`;
+      incomeRows += `<tr class="slip3-total"><td></td><td>TOTAL EARNINGS</td><td class="slip3-ctr">${t.isFixed ? '' : students.length}</td><td></td><td class="slip3-num">${_slipPrintNum(totalEarnings)}</td></tr>`;
 
       let deductionRows = '';
       let deductionNo = 0;
       if (t.deduction > 0) {
         deductionNo += 1;
-        deductionRows += `<tr><td>${deductionNo}</td><td class="slip2-info">Deductions</td><td class="slip2-amt">${_slipPrintMoney(t.deduction)}</td></tr>`;
+        deductionRows += `<tr><td>${deductionNo}</td><td class="slip3-cat">Deductions</td><td class="slip3-ctr"></td><td class="slip3-num"></td><td class="slip3-num">${_slipPrintNum(t.deduction)}</td></tr>`;
       }
       if (t.advanceDeducted > 0) {
         deductionNo += 1;
         const remaining = (slipData.advance_recovery && slipData.advance_recovery.outstanding_after != null)
-          ? ` <span class="slip2-sub">— Remaining advance after this slip: ${(parseFloat(slipData.advance_recovery.outstanding_after) || 0).toLocaleString()} PKR</span>` : '';
-        deductionRows += `<tr><td>${deductionNo}</td><td class="slip2-info">Advance Recovery${remaining}</td><td class="slip2-amt">${_slipPrintMoney(t.advanceDeducted)}</td></tr>`;
+          ? ` <span class="slip3-sub">— Remaining advance after this slip: ${(parseFloat(slipData.advance_recovery.outstanding_after) || 0).toLocaleString()} PKR</span>` : '';
+        deductionRows += `<tr><td>${deductionNo}</td><td class="slip3-cat">Advance Recovery${remaining}</td><td class="slip3-ctr"></td><td class="slip3-num"></td><td class="slip3-num">${_slipPrintNum(t.advanceDeducted)}</td></tr>`;
       }
       if (t.coverOut > 0) {
         deductionNo += 1;
-        deductionRows += `<tr><td>${deductionNo}</td><td class="slip2-info">Cover Out <span class="slip2-sub">— classes covered by another teacher</span></td><td class="slip2-amt">${_slipPrintMoney(t.coverOut)}</td></tr>`;
-      }
-      if (!deductionRows) {
-        deductionRows += `<tr><td>1</td><td class="slip2-info">Deductions / Advance</td><td class="slip2-amt">${_slipPrintMoney(0)}</td></tr>`;
+        deductionRows += `<tr><td>${deductionNo}</td><td class="slip3-cat">Cover Out <span class="slip3-sub">— classes covered by another teacher</span></td><td class="slip3-ctr"></td><td class="slip3-num"></td><td class="slip3-num">${_slipPrintNum(t.coverOut)}</td></tr>`;
       }
       const totalDeductions = t.deduction + t.advanceDeducted + t.coverOut;
-      deductionRows += `<tr class="slip2-total"><td></td><td class="slip2-info">TOTAL DEDUCTIONS</td><td class="slip2-amt">${_slipPrintMoney(totalDeductions)}</td></tr>`;
+      const deductionTableHead = '<thead><tr><th style="width:36px">NO</th><th>CATEGORY</th><th class="slip3-ctr">STUDENTS</th><th class="slip3-num">RATE EACH (PKR)</th><th class="slip3-num">AMOUNT (PKR)</th></tr></thead>';
+      const deductionTotalRow = `<tr class="slip3-total"><td></td><td>TOTAL DEDUCTIONS</td><td class="slip3-ctr"></td><td></td><td class="slip3-num">${_slipPrintNum(totalDeductions)}</td></tr>`;
+      const deductionsBody = deductionRows
+        ? `<table class="slip3-table">${deductionTableHead}<tbody>${deductionRows}${deductionTotalRow}</tbody></table>`
+        : `<div class="slip3-none">No deductions this month.</div><table class="slip3-table"><tbody>${deductionTotalRow}</tbody></table>`;
 
       const remarksHtml = String(t.remarks || '').trim()
-        ? `<div class="slip2-remarks"><b>Remarks:</b> ${esc(String(t.remarks).trim())}</div>` : '';
+        ? `<div class="slip3-remarks"><b>Remarks:</b> ${esc(String(t.remarks).trim())}</div>` : '';
 
       area.innerHTML = `
-      <div class="slip2-sheet">
-        <div class="slip2-masthead">
-          <svg viewBox="0 0 794 178" preserveAspectRatio="none" aria-hidden="true"><polygon points="0,0 560,0 500,178 0,178" fill="#047857"/><polygon points="560,0 794,0 794,178 500,178" fill="#064e3b"/></svg>
-          <div class="slip2-mast-text">
-            <div class="slip2-mast-left">
-              <h1>SALARY SLIP</h1>
-              <div class="slip2-mrow"><b>Pay Period</b><span>: ${esc(month)}</span></div>
-              <div class="slip2-mrow"><b>Payment Status</b><span>: ${esc(statusText)}</span></div>
-            </div>
-            <div class="slip2-mast-right">
-              <div class="slip2-mark">AH</div>
-              <h2>${academyLines}</h2>
-              <p>Official Monthly Salary Statement<br>Teacher Compensation &amp; Course Payroll</p>
-            </div>
+      <div class="slip3-sheet">
+        <div class="slip3-head">
+          <img src="alhuda_logo.jpg" alt="Academy logo">
+          <div>
+            <h1>${academyNameU}</h1>
+            <p>Monthly Salary Statement</p>
+            <p>Official Teacher Compensation &amp; Course Payroll Statement</p>
+          </div>
+          <div class="slip3-right">
+            <div><b>Pay Period:</b> ${esc(month)}</div>
+            <div><b>Payment Status:</b> <span class="slip3-status${isPaid ? ' slip3-status-paid' : ''}">${esc(statusText)}</span></div>
           </div>
         </div>
-        <div class="slip2-body">
-          <div class="slip2-emp">
-            <div class="slip2-row"><b>Employee Name</b><span>: ${esc(slipData.teacher_name || '')}</span></div>
-            <div class="slip2-row"><b>Joining Date</b><span>: ${esc(slipData.joining_date || '')}</span></div>
-            <div class="slip2-row"><b>Teacher ID</b><span class="slip2-mono">: ${esc(fullTeacherId)}</span></div>
-            <div class="slip2-row"><b>Seniority Increment</b><span>: ${esc(incrementText)}</span></div>
+        <div class="slip3-rule"></div>
+        <div class="slip3-emp">
+          <div class="slip3-row"><b>Employee Name</b><span>: ${esc(slipData.teacher_name || '')}</span></div>
+          <div class="slip3-row"><b>Joining Date</b><span>: ${esc(slipData.joining_date || '')}</span></div>
+          <div class="slip3-row"><b>Teacher ID</b><span>: ${esc(fullTeacherId)}</span></div>
+          <div class="slip3-row"><b>Seniority Increment</b><span>: ${esc(incrementText)}</span></div>
+        </div>
+        <h3 class="slip3-sec">INCOME DETAILS</h3>
+        <table class="slip3-table">
+          <thead><tr><th style="width:36px">NO</th><th>CATEGORY</th><th class="slip3-ctr">STUDENTS</th><th class="slip3-num">RATE EACH (PKR)</th><th class="slip3-num">AMOUNT (PKR)</th></tr></thead>
+          <tbody>${incomeRows}</tbody>
+        </table>
+        <h3 class="slip3-sec">DEDUCTION DETAILS</h3>
+        ${deductionsBody}
+        <div class="slip3-net">
+          <div class="slip3-lbl">NET SALARY RECEIVED</div>
+          <div class="slip3-val">${_slipPrintMoney(t.netPayable)}</div>
+        </div>
+        ${remarksHtml}
+        <div class="slip3-sign">
+          <div>
+            <h4>Payment Method:</h4>
+            <p>Bank Transfer<br>Account details as per<br>teacher record</p>
           </div>
-          <h3 class="slip2-sec">INCOME DETAILS</h3>
-          <table class="slip2-table">
-            <thead><tr><th>NO</th><th class="slip2-info">INFORMATION</th><th class="slip2-amt">AMOUNT (PKR)</th></tr></thead>
-            <tbody>${incomeRows}</tbody>
-          </table>
-          <h3 class="slip2-sec">DEDUCTION DETAILS</h3>
-          <table class="slip2-table">
-            <thead><tr><th>NO</th><th class="slip2-info">INFORMATION</th><th class="slip2-amt">AMOUNT (PKR)</th></tr></thead>
-            <tbody>${deductionRows}</tbody>
-          </table>
-          <div class="slip2-net">
-            <div class="slip2-lbl">NET SALARY RECEIVED</div>
-            <div class="slip2-val">${_slipPrintMoney(t.netPayable)}</div>
+          <div>
+            <h4>Approved by:</h4>
+            <div class="slip3-sig-line">(Admin / Manager)</div>
           </div>
-          ${remarksHtml}
-          <div class="slip2-sign">
-            <div>
-              <h4>Payment Method :</h4>
-              <p>Bank Transfer<br>Account details as per<br>teacher record</p>
-            </div>
-            <div>
-              <h4>Approved by :</h4>
-              <div class="slip2-sig-line">(Admin / Manager)</div>
-            </div>
-            <div>
-              <h4>Accepted by :</h4>
-              <div class="slip2-sig-line">(${esc(slipData.teacher_name || 'Teacher')})</div>
-            </div>
+          <div>
+            <h4>Accepted by:</h4>
+            <div class="slip3-sig-line">(${esc(slipData.teacher_name || 'Teacher')})</div>
           </div>
         </div>
-        <div class="slip2-footbar">
-          <svg viewBox="0 0 794 30" preserveAspectRatio="none" aria-hidden="true"><polygon points="0,0 560,0 520,30 0,30" fill="#047857"/><polygon points="560,0 794,0 794,30 520,30" fill="#064e3b"/></svg>
-        </div>
-        <div class="slip2-pagenote">Generated by ${academyFooter} &nbsp;•&nbsp; Longer slips continue on the next page</div>
+        <div class="slip3-foot">Generated by ${academyFooter}</div>
       </div>`;
       return area;
     }
@@ -2792,21 +2804,35 @@ ${academyName()} Management`;
         sandbox.appendChild(printClone);
         document.body.appendChild(sandbox);
 
+        // Wait for the logo image to finish loading so the PDF never
+        // renders a blank logo box (the clone only starts loading once
+        // it is in the document; the modal's own logo is already
+        // cached on the live page, this is for the first-load case).
+        await Promise.all(Array.from(printClone.querySelectorAll('img')).map(img => {
+          if (img.complete) return Promise.resolve();
+          return new Promise(resolve => {
+            const done = () => resolve();
+            img.onload = done;
+            img.onerror = done;
+            setTimeout(done, 3000);
+          });
+        }));
+
         let pdfGenerated = false;
 
         if (typeof html2pdf !== 'undefined') {
           try {
             const opt = {
               // Margin 0: the sheet is exactly A4-wide (794px) with its own
-              // internal padding, and the masthead/footbar are full-bleed by
-              // design. Any margin would make html2pdf re-render the sheet
-              // narrower than 794px, reflow the rows taller, and waste pages.
+              // internal padding. Any margin would make html2pdf re-render
+              // the sheet narrower than 794px, reflow the rows taller, and
+              // waste pages.
               margin: [0, 0, 0, 0],
               filename: filename,
               image: { type: 'jpeg', quality: 0.95 },
               html2canvas: { scale: 2, useCORS: true },
               jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-              pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', '.slip2-net', '.slip2-sign', '.slip2-masthead', '.slip2-footbar', '.slip2-emp'] }
+              pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', '.slip3-net', '.slip3-sign', '.slip3-head', '.slip3-emp'] }
             };
             await html2pdf().set(opt).from(printClone).save();
             pdfGenerated = true;

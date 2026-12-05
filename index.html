@@ -5295,65 +5295,71 @@
     </div>
   </div>
 
-  <!-- DEDICATED PRINT / PDF SLIP LAYOUT (2026-12-04 redesign).
+  <!-- CATEGORY-WISE PRINT / PDF SLIP LAYOUT (2026-12-05 v3, owner-approved).
        Populated by js/payroll.js renderSlipPrintArea(). Hidden on screen;
        used for window.print() and for the Download PDF path (html2pdf).
-       Plain, screenshot-safe CSS on purpose: no Tailwind classes, no
-       letter-spacing and no flex-wrap on headings (html2canvas mangles
-       those), and the angled header/footer are inline SVG polygons
-       (html2canvas ignores CSS clip-path). Al-Huda greens only. -->
+       One line per category (course + rate), real logo, theme greens as
+       accents only. Copy of the approved mockup
+       salary-slip-category-mockup-v3-2026-12-05.html, namespaced slip3-*.
+       FONT RESETS: the page's global rules leak into the html2canvas
+       screenshot path and jam every word together (live PDF 2026-12-04:
+       "SALARYSLIP", "PayPeriod:December2026") — body
+       font-feature-settings / font-variant-numeric, table th/td
+       letter-spacing !important. Every rule below resets those properties
+       explicitly on the print area and all descendants, with !important
+       and ID specificity, so no global value can leak in. Never add
+       Tailwind classes or global typography to this markup.
+       LETTER-SPACING MUST STAY AN EXPLICIT LENGTH (.02em), NEVER
+       "normal": html2canvas 1.4.1 renders every space zero-width
+       when letter-spacing computes to normal (verified by bisection
+       2026-12-05: normal jams, .02em is clean), so "normal" here
+       would re-introduce the jammed text (live PDF 2026-12-04). -->
   <style id="salarySlipPrintStyles">
     #salarySlipPrintArea { display: none; }
-    #salarySlipPrintArea .slip2-sheet { max-width: 794px; margin: 0 auto; background: #ffffff; color: #1e293b; font-family: Calibri, "Segoe UI", Arial, sans-serif; overflow: hidden; }
-    #salarySlipPrintArea .slip2-masthead { position: relative; height: 168px; }
-    #salarySlipPrintArea .slip2-masthead svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
-    #salarySlipPrintArea .slip2-mast-text { position: relative; display: flex; height: 178px; }
-    #salarySlipPrintArea .slip2-mast-left { width: 54%; padding: 28px 12px 20px 34px; color: #ffffff; }
-    #salarySlipPrintArea .slip2-mast-left h1 { font-size: 44px; font-weight: 900; line-height: 1; color: #ffffff; }
-    #salarySlipPrintArea .slip2-mast-left .slip2-mrow { margin-top: 13px; font-size: 13.5px; font-weight: 600; }
-    #salarySlipPrintArea .slip2-mast-left .slip2-mrow b { font-weight: 800; display: inline-block; min-width: 108px; }
-    #salarySlipPrintArea .slip2-mast-right { flex: 1; padding: 20px 26px 14px 74px; color: #ffffff; }
-    #salarySlipPrintArea .slip2-mark { width: 40px; height: 40px; border: 2px solid #ffffff; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 17px; font-weight: 900; margin-bottom: 6px; }
-    #salarySlipPrintArea .slip2-mast-right h2 { font-size: 18px; font-weight: 900; line-height: 1.15; color: #ffffff; }
-    #salarySlipPrintArea .slip2-mast-right p { margin-top: 4px; font-size: 11.5px; color: #a7f3d0; font-weight: 600; line-height: 1.5; }
-    #salarySlipPrintArea .slip2-body { padding: 16px 34px 10px; }
-    #salarySlipPrintArea .slip2-emp { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 40px; font-size: 14px; padding: 4px 0 6px; }
-    #salarySlipPrintArea .slip2-emp .slip2-row { display: flex; gap: 8px; padding: 3px 0; }
-    #salarySlipPrintArea .slip2-emp b { font-weight: 700; color: #334155; min-width: 132px; }
-    #salarySlipPrintArea .slip2-emp span { color: #0f172a; font-weight: 600; word-break: break-word; }
-    #salarySlipPrintArea .slip2-emp span.slip2-mono { font-family: Consolas, monospace; color: #065f46; font-size: 13px; }
-    #salarySlipPrintArea h3.slip2-sec { font-size: 17px; font-weight: 900; color: #064e3b; margin: 10px 0 10px; }
-    #salarySlipPrintArea table.slip2-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
-    #salarySlipPrintArea .slip2-table th { background: #047857; color: #ffffff; font-size: 12px; padding: 9px 14px; text-align: center; }
-    #salarySlipPrintArea .slip2-table th.slip2-info { text-align: left; }
-    #salarySlipPrintArea .slip2-table th.slip2-amt { text-align: right; }
-    #salarySlipPrintArea .slip2-table td { padding: 5px 14px; text-align: center; color: #1e293b; vertical-align: top; line-height: 1.4; }
-    #salarySlipPrintArea .slip2-table td.slip2-info { text-align: left; font-weight: 600; }
-    #salarySlipPrintArea .slip2-table td.slip2-amt { text-align: right; font-family: Consolas, monospace; font-weight: 700; white-space: nowrap; }
-    #salarySlipPrintArea .slip2-table td.slip2-amt-big { font-weight: 800; color: #064e3b; font-size: 14px; }
-    #salarySlipPrintArea .slip2-table tr:nth-child(even) td { background: #ecfdf5; }
-    #salarySlipPrintArea .slip2-table tr.slip2-total td { background: #047857 !important; color: #ffffff; font-weight: 800; font-size: 13.5px; }
-    #salarySlipPrintArea .slip2-table td.slip2-empty { text-align: center; color: #64748b; padding: 16px 14px; }
-    #salarySlipPrintArea .slip2-sub { font-size: 12px; color: #64748b; font-weight: 400; }
-    #salarySlipPrintArea .slip2-days { font-size: 12px; color: #047857; font-weight: 700; }
-    #salarySlipPrintArea .slip2-net { display: flex; gap: 10px; margin-top: 12px; }
-    #salarySlipPrintArea .slip2-net .slip2-lbl { flex: 1; background: #064e3b; color: #ffffff; font-size: 18px; font-weight: 900; display: flex; align-items: center; padding: 14px 18px; }
-    #salarySlipPrintArea .slip2-net .slip2-val { background: #064e3b; color: #ffffff; font-family: Consolas, monospace; font-size: 22px; font-weight: 800; display: flex; align-items: center; padding: 14px 22px; white-space: nowrap; }
-    #salarySlipPrintArea .slip2-remarks { margin-top: 12px; font-size: 12.5px; color: #475569; }
-    #salarySlipPrintArea .slip2-remarks b { color: #334155; }
-    #salarySlipPrintArea .slip2-sign { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 28px; margin-top: 18px; font-size: 13px; }
-    #salarySlipPrintArea .slip2-sign h4 { font-size: 13.5px; font-weight: 800; color: #334155; margin-bottom: 4px; }
-    #salarySlipPrintArea .slip2-sign p { color: #475569; line-height: 1.55; }
-    #salarySlipPrintArea .slip2-sig-line { margin-top: 24px; border-top: 1px dashed #94a3b8; padding-top: 5px; text-align: center; font-weight: 700; color: #334155; font-size: 12.5px; }
-    #salarySlipPrintArea .slip2-footbar { position: relative; height: 30px; margin-top: 16px; }
-    #salarySlipPrintArea .slip2-footbar svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
-    #salarySlipPrintArea .slip2-pagenote { text-align: center; font-size: 11.5px; color: #64748b; padding: 10px 0 14px; }
-    #salarySlipPrintArea .slip2-sheet tr, #salarySlipPrintArea .slip2-net, #salarySlipPrintArea .slip2-sign, #salarySlipPrintArea .slip2-masthead, #salarySlipPrintArea .slip2-footbar, #salarySlipPrintArea .slip2-emp { break-inside: avoid; page-break-inside: avoid; }
+    #salarySlipPrintArea, #salarySlipPrintArea * { font-feature-settings: normal !important; font-variant-numeric: normal !important; letter-spacing: .02em !important; word-spacing: normal !important; text-rendering: auto !important; }
+    #salarySlipPrintArea .slip3-sheet { max-width: 794px; margin: 0 auto; background: #ffffff; color: #111827; font-family: Calibri, "Segoe UI", Arial, sans-serif !important; border-top: 5px solid #064e3b; padding: 30px 42px 26px; }
+    #salarySlipPrintArea .slip3-head { display: flex; gap: 16px; align-items: center; }
+    #salarySlipPrintArea .slip3-head img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; border: 1px solid #d1d5db; }
+    #salarySlipPrintArea .slip3-head h1 { font-size: 23px !important; font-weight: 900 !important; color: #064e3b !important; letter-spacing: .02em !important; }
+    #salarySlipPrintArea .slip3-head p { font-size: 13px !important; color: #4b5563 !important; margin-top: 2px; }
+    #salarySlipPrintArea .slip3-right { margin-left: auto; text-align: right; font-size: 13px !important; color: #4b5563 !important; line-height: 1.7 !important; }
+    #salarySlipPrintArea .slip3-right b { color: #064e3b !important; }
+    #salarySlipPrintArea .slip3-status { display: inline-block; background: #fef3c7; color: #92400e; font-weight: 700; font-size: 11px; padding: 2px 8px; border-radius: 20px; }
+    #salarySlipPrintArea .slip3-status-paid { background: #dcfce7; color: #166534; }
+    #salarySlipPrintArea .slip3-rule { height: 1px; background: #d1d5db; margin: 16px 0 4px; }
+    #salarySlipPrintArea .slip3-emp { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 48px; font-size: 14px !important; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; padding: 12px 18px; margin-top: 14px; }
+    #salarySlipPrintArea .slip3-emp .slip3-row { display: flex; gap: 8px; padding: 2px 0; }
+    #salarySlipPrintArea .slip3-emp b { font-weight: 700 !important; color: #065f46 !important; min-width: 128px; }
+    #salarySlipPrintArea .slip3-emp span { font-weight: 700 !important; color: #111827 !important; word-break: break-word; }
+    #salarySlipPrintArea h3.slip3-sec { font-size: 13px !important; font-weight: 900 !important; letter-spacing: .08em !important; color: #064e3b !important; margin: 20px 0 0 !important; padding-bottom: 5px; border-bottom: 2px solid #047857; }
+    #salarySlipPrintArea table.slip3-table { width: 100%; border-collapse: collapse; font-size: 14px !important; }
+    #salarySlipPrintArea .slip3-table th { background: #064e3b !important; color: #ffffff !important; font-size: 11px !important; letter-spacing: .08em !important; font-weight: 700 !important; padding: 8px 10px; text-align: left; }
+    #salarySlipPrintArea .slip3-table th.slip3-num, #salarySlipPrintArea .slip3-table td.slip3-num { text-align: right; }
+    #salarySlipPrintArea .slip3-table th.slip3-ctr, #salarySlipPrintArea .slip3-table td.slip3-ctr { text-align: center; }
+    #salarySlipPrintArea .slip3-table td { padding: 10px; border-bottom: 1px solid #e5e7eb; font-size: 14px !important; line-height: 1.4 !important; color: #111827 !important; }
+    #salarySlipPrintArea .slip3-table td.slip3-cat { font-weight: 700; }
+    #salarySlipPrintArea .slip3-table td.slip3-num { font-weight: 600; white-space: nowrap; }
+    #salarySlipPrintArea .slip3-table tr:nth-child(even) td { background: #f0fdf4; }
+    #salarySlipPrintArea .slip3-table tr.slip3-total td { background: #ffffff !important; border-bottom: none; border-top: 2px solid #064e3b; font-weight: 900 !important; padding-top: 10px; }
+    #salarySlipPrintArea .slip3-none { color: #6b7280; font-size: 13px; padding: 12px 10px; border-bottom: 1px solid #e5e7eb; font-style: italic; }
+    #salarySlipPrintArea .slip3-sub { font-size: 12px; color: #6b7280; font-weight: 400; }
+    #salarySlipPrintArea .slip3-prorated { font-size: 11px; color: #92400e; background: #fef3c7; padding: 1px 7px; border-radius: 10px; font-weight: 700; margin-left: 6px; white-space: nowrap; }
+    #salarySlipPrintArea .slip3-net { display: flex; justify-content: space-between; align-items: center; background: #064e3b; color: #ffffff; border-radius: 8px; padding: 13px 20px; margin-top: 20px; }
+    #salarySlipPrintArea .slip3-net .slip3-lbl { font-size: 16px !important; font-weight: 900 !important; letter-spacing: .05em !important; }
+    #salarySlipPrintArea .slip3-net .slip3-val { font-size: 22px !important; font-weight: 900 !important; white-space: nowrap; }
+    #salarySlipPrintArea .slip3-remarks { margin-top: 12px; font-size: 12.5px; color: #475569; }
+    #salarySlipPrintArea .slip3-remarks b { color: #334155; }
+    #salarySlipPrintArea .slip3-sign { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 28px; margin-top: 24px; font-size: 13px; }
+    #salarySlipPrintArea .slip3-sign h4 { font-size: 13px !important; font-weight: 800 !important; color: #064e3b !important; margin-bottom: 4px; }
+    #salarySlipPrintArea .slip3-sign p { color: #4b5563 !important; line-height: 1.5 !important; }
+    #salarySlipPrintArea .slip3-sig-line { margin-top: 24px; border-top: 1px solid #9ca3af; padding-top: 4px; text-align: center; font-weight: 700; font-size: 12px; }
+    #salarySlipPrintArea .slip3-foot { text-align: center; font-size: 11px !important; color: #6b7280 !important; margin-top: 24px; padding-top: 10px; border-top: 1px solid #e5e7eb; }
+    #salarySlipPrintArea .slip3-sheet tr, #salarySlipPrintArea .slip3-net, #salarySlipPrintArea .slip3-sign, #salarySlipPrintArea .slip3-head, #salarySlipPrintArea .slip3-emp { break-inside: avoid; page-break-inside: avoid; }
     @media print {
       @page { size: A4; margin: 0; }
       body > *:not(#salarySlipPrintArea) { display: none !important; }
       #salarySlipPrintArea { display: block !important; }
-      #salarySlipPrintArea .slip2-sheet { max-width: none !important; }
+      #salarySlipPrintArea .slip3-sheet { max-width: none !important; }
     }
   </style>
   <div id="salarySlipPrintArea" aria-hidden="true"></div>
