@@ -109,6 +109,7 @@ async function runMainSave({ bookId = 'holy-quran-16-line', status = 'Present', 
   };
   const sandbox = {
     console, lmsNotify: () => {},
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {}, length: 0, key: () => null },
     document: { getElementById: (id) => els[id] || null },
     CURRENT_TEACHER: { id: 'TCH-1' },
     _ATT_PRIOR_NOTES: priorNotes,
@@ -121,8 +122,11 @@ async function runMainSave({ bookId = 'holy-quran-16-line', status = 'Present', 
   };
   const code = extractConst(TEACHER, 'ADDITIONAL_COURSE_ID') + NL
     + extractLet(TEACHER, 'ANNOTATION_SAVED') + NL
-    + extractLet(TEACHER, 'ANNOTATION_STORE') + NL
-    + extractLet(TEACHER, 'ANNOTATION_UNDO_STACK') + NL
+    + extractConst(TEACHER, 'ANN_META_KEY') + NL
+    + extractConst(TEACHER, 'ANN_MARKS_PREFIX') + NL
+    + extractFunction(TEACHER, 'annMetaLoad') + NL
+    + extractFunction(TEACHER, 'annMetaSave') + NL
+    + extractFunction(TEACHER, 'annDeletePageMarks') + NL
     + extractFunction(TEACHER, 'getPktNowParts') + NL
     + extractFunction(TEACHER, 'claimAnnotatedPagesForLesson') + NL
     + extractFunction(TEACHER, 'releaseClaimedAnnotatedPages') + NL
@@ -227,6 +231,7 @@ async function runTransition({ priorNotes, targetStatus = 'Completed', notes = '
   const upserts = [];
   const sandbox = {
     console, lmsNotify: () => {},
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {}, length: 0, key: () => null },
     document: { getElementById: () => null },
     CURRENT_TEACHER: { id: 'TCH-1' },
     TODAY_CLASSES: [{ id: 'SCH-1', student_id: 'STU-1', log: { status: 'Running', lesson_notes: priorNotes, started_at: '2026-11-06T09:00:00Z' } }],
@@ -275,9 +280,10 @@ async function runAdvSave({ bookId = 'qaida-flat', staged = {}, studentId = 'STU
   };
   const sandbox = {
     console, lmsNotify: () => {},
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {}, length: 0, key: () => null },
     document: { getElementById: (id) => els[id] || null },
     window: {},
-    localStorage: { getItem: () => null, setItem: () => {} },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {}, length: 0, key: () => null },
     CURRENT_TEACHER: { id: 'TCH-1', full_name: 'Teacher One' },
     ALL_TEACHER_SCHEDULES: [],
     ADVANCE_SELECTED_STUDENT: { name: 'Test Student' },
@@ -288,8 +294,11 @@ async function runAdvSave({ bookId = 'qaida-flat', staged = {}, studentId = 'STU
   };
   const code = extractConst(TEACHER, 'ADDITIONAL_COURSE_ID') + NL
     + extractLet(TEACHER, 'ANNOTATION_SAVED') + NL
-    + extractLet(TEACHER, 'ANNOTATION_STORE') + NL
-    + extractLet(TEACHER, 'ANNOTATION_UNDO_STACK') + NL
+    + extractConst(TEACHER, 'ANN_META_KEY') + NL
+    + extractConst(TEACHER, 'ANN_MARKS_PREFIX') + NL
+    + extractFunction(TEACHER, 'annMetaLoad') + NL
+    + extractFunction(TEACHER, 'annMetaSave') + NL
+    + extractFunction(TEACHER, 'annDeletePageMarks') + NL
     + extractFunction(TEACHER, 'getPktNowParts') + NL
     + extractFunction(TEACHER, 'claimAnnotatedPagesForLesson') + NL
     + extractFunction(TEACHER, 'releaseClaimedAnnotatedPages') + NL

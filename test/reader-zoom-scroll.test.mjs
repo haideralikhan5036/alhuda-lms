@@ -63,9 +63,9 @@ for (const [label, src] of [['teacher', TEACHER], ['admin', CURR]]) {
     src.includes("e.key === 'PageUp'") && src.includes("e.key === 'PageDown'") &&
     src.includes('area.scrollLeft -= 90') && src.includes('area.scrollTop += 90'));
 }
-check('teacher: drag panning exists, gated on annotation being off',
+check('teacher: drag panning exists, gated on annotation editor being closed',
   TEACHER.includes('function setupReaderPanning()') &&
-  seg(TEACHER, 'function setupReaderPanning()', 'function toggleReaderFullscreen()').includes('if (ANNOTATION_ACTIVE) return;'));
+  seg(TEACHER, 'function setupReaderPanning()', 'function toggleReaderFullscreen()').includes('annEditorIsOpen()'));
 check('teacher: reader open wires up drag panning',
   seg(TEACHER, 'function openDigitalBookReader(', 'function populateReaderJumpSelect').includes('setupReaderPanning();'));
 
@@ -146,11 +146,6 @@ const keyEv = (key) => ({ key, code: '', ctrlKey: false, metaKey: false, shiftKe
   const { ctx, els, winHandlers } = makeCtx({
     changeReaderPage: (d) => flips.push(d),
     closeDigitalBookReader: () => {},
-    undoAnnotation: () => {},
-    redoAnnotation: () => {},
-    toggleReaderWhiteboard: () => {},
-    selectAnnotationTool: () => {},
-    resizeAndSyncAnnotationCanvas: () => { syncCalls++; },
   });
   const prelude = `
     let CURRENT_READER_ZOOM = 1.0;
@@ -161,7 +156,8 @@ const keyEv = (key) => ({ key, code: '', ctrlKey: false, metaKey: false, shiftKe
     let READER_PAN_START_Y = 0;
     let READER_SCROLL_START_X = 0;
     let READER_SCROLL_START_Y = 0;
-    let ANNOTATION_ACTIVE = false;
+    let ANN_TEST_EDITOR_OPEN = false;
+    function annEditorIsOpen() { return ANN_TEST_EDITOR_OPEN; }
   `;
   const zoomRegion = seg(TEACHER, 'function applyReaderZoom()', 'function toggleReaderFullscreen()');
   const keyRegion = seg(TEACHER, '// Keyboard & Wheel controls for teacher reader', 'function parseTeacherTimeToMinutes');
@@ -183,7 +179,8 @@ const keyEv = (key) => ({ key, code: '', ctrlKey: false, metaKey: false, shiftKe
     img.style.maxWidth === 'none' && img.style.maxHeight === 'none' &&
     wrapper.style.maxWidth === 'none' && wrapper.style.maxHeight === 'none' && !wrapper.style.transform);
   check('teacher: zoom label shows 295%', els.get('readerZoomLevel').innerText === '295%');
-  check('teacher: annotation canvas re-synced on zoom', syncCalls > 0);
+  check('teacher: zoom never resizes a page-glued annotation canvas (editor marks are screen-fixed)',
+    !zoomRegion.includes('resizeAndSyncAnnotationCanvas'));
   assertFullyReachable('teacher', img, area, wrapper);
 
   // Keyboard panning at zoom > 1: offsets move, page does NOT flip.
@@ -218,10 +215,10 @@ const keyEv = (key) => ({ key, code: '', ctrlKey: false, metaKey: false, shiftKe
     `scroll=${area.scrollLeft},${area.scrollTop}`);
   (winHandlers.mouseup || []).forEach(fn => fn({}));
   check('teacher: mouseup ends the pan', get('READER_IS_PANNING') === false);
-  get('ANNOTATION_ACTIVE = true');
+  get('ANN_TEST_EDITOR_OPEN = true');
   area.dispatch('mousedown', { clientX: 300, clientY: 300, button: 0, preventDefault() {} });
-  check('teacher: no panning while the annotation whiteboard is on', get('READER_IS_PANNING') === false);
-  get('ANNOTATION_ACTIVE = false');
+  check('teacher: no panning while the annotation editor is open', get('READER_IS_PANNING') === false);
+  get('ANN_TEST_EDITOR_OPEN = false');
   get('CURRENT_READER_ZOOM = 1.0');
   area.dispatch('mousedown', { clientX: 300, clientY: 300, button: 0, preventDefault() {} });
   check('teacher: no panning at zoom 1', get('READER_IS_PANNING') === false);

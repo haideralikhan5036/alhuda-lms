@@ -24,6 +24,17 @@
   <link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Noto+Naskh+Arabic:wght@400;600;700&family=Cinzel:wght@600;700;800;900&family=Inter:wght@400;500;600;700;800;900&family=Outfit:wght@500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <link rel="stylesheet" href="css/number-typography.css">
+  <!-- LMS Annotations package (owner-supplied 2026-12-28, exact files) -->
+  <link rel="stylesheet" href="css/annotations.css">
+  <style>
+    /* Annotations glue: keep the editor's full-screen layers off the
+       reader header and bottom bar so Save Pages / navigation stay
+       clickable while marking. The package sets inline clip-path;
+       this !important rule wins. Vars are set by annUpdateEditorClip. */
+    #ann-pen-canvas, #ann-editor-spotlight, #ann-laser-canvas {
+      clip-path: inset(var(--ann-clip-top, 0px) 0 var(--ann-clip-bottom, 0px) 0) !important;
+    }
+  </style>
   <!-- Supabase JS Client & Cloudflare D1/R2 Universal Engine -->
 
   <script src="js/cloudflare-db.js"></script>
@@ -31,6 +42,7 @@
   <script src="js/modal-a11y.js"></script>
   <script src="js/fee-tables.js"></script>
   <script src="js/lesson-history.js"></script>
+  <script src="js/annotations.js"></script>
   <script src="js/zoom-links.js"></script>
   <!-- High-Res Client-Side PDF Generation Libraries (html2canvas, jsPDF) -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
@@ -325,17 +337,6 @@ font-family: var(--font-num) !important;
       background: #94a3b8;
     }
 
-    /* Whiteboard & Annotation Tool Styles */
-    .annotation-tool-btn.active {
-      background: linear-gradient(180deg, #059669, #047857) !important;
-      color: #ffffff !important;
-      border-color: transparent !important;
-      box-shadow: 0 1px 3px rgba(4, 120, 87, 0.35), 0 0 0 2px #a7f3d0 !important;
-    }
-    .annotation-color-btn.active {
-      transform: scale(1.18);
-      box-shadow: 0 0 0 2.5px #ffffff, 0 0 0 4px #059669;
-    }
     /* Phase 4 (audit P3-ss): respect reduced-motion preferences. */
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
@@ -3025,7 +3026,7 @@ font-family: var(--font-num) !important;
     <div id="readerModalContainer" class="bg-[#faf6ee] rounded-xl sm:rounded-2xl max-w-6xl w-full h-[96vh] flex flex-col shadow-2xl border border-stone-200 overflow-hidden text-stone-800 animate-scaleIn">
       
       <!-- TOP DOCUMENT TOOLBAR -->
-      <div class="bg-white px-3 sm:px-4 py-2.5 border-b border-stone-200 flex items-center justify-between flex-wrap gap-2 z-20 shrink-0">
+      <div id="readerTopBar" class="bg-white px-3 sm:px-4 py-2.5 border-b border-stone-200 flex items-center justify-between flex-wrap gap-2 relative z-[210] shrink-0">
         
         <!-- Left: Document Identity -->
         <div class="flex items-center gap-2.5 min-w-0 max-w-[280px] sm:max-w-sm">
@@ -3083,95 +3084,18 @@ font-family: var(--font-num) !important;
           <button onclick="fitReaderPage()" class="hidden sm:flex w-7 h-7 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-500 hover:text-stone-900 items-center justify-center border border-stone-200 transition" title="Fit to Page">
             <i class="fa-solid fa-expand text-[11px]"></i>
           </button>
-          <button id="btnToggleWhiteboard" onclick="toggleReaderWhiteboard()" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1.5 border border-emerald-600 transition text-xs font-bold cursor-pointer shadow-sm" title="Toggle Live Whiteboard & Annotation Tools (Fine Pen, Marker, Shapes)">
-            <i class="fa-solid fa-pen-nib text-white"></i>
-            <span class="hidden md:inline">Annotate</span>
-          </button>
         </div>
 
         <!-- Right: Window Actions -->
         <div class="flex items-center gap-1.5">
+          <button type="button" id="btnSaveAnnotatedPages" onclick="saveAnnotatedPages()" class="px-3.5 py-1.5 bg-gradient-to-b from-emerald-500 to-emerald-700 hover:from-emerald-400 hover:to-emerald-600 text-white rounded-full text-xs font-black transition flex items-center gap-1 shadow-md shadow-emerald-600/25 cursor-pointer" title="Save annotated pages to the student's lesson">
+            <i class="fa-solid fa-cloud-arrow-up"></i> <span class="hidden sm:inline">Save Pages</span>
+          </button>
           <button onclick="toggleReaderFullscreen()" class="w-8 h-8 rounded-lg bg-white hover:bg-stone-200 text-stone-500 hover:text-stone-900 flex items-center justify-center transition border border-stone-200" title="Toggle Fullscreen (F)">
             <i class="fa-solid fa-maximize text-xs"></i>
           </button>
           <button onclick="closeDigitalBookReader()" class="w-8 h-8 rounded-lg bg-white hover:bg-stone-200 text-stone-500 hover:text-rose-400 flex items-center justify-center transition font-bold text-lg border border-stone-200" title="Close Viewer (Esc)">
             &times;
-          </button>
-        </div>
-      </div>
-
-      <!-- WHITEBOARD & ANNOTATION TOOLBAR (TASKS 7, 8, 9) -->
-      <div id="readerAnnotationToolbar" class="hidden bg-[#fffdf9] px-3 py-2 border-b border-stone-200 flex items-center justify-between flex-wrap gap-2 text-xs z-30 shadow-md">
-        <!-- Tools Palette -->
-        <div class="flex items-center gap-1.5 flex-wrap">
-          <!-- Fine Pen -->
-          <button type="button" id="toolBtnPen" onclick="selectAnnotationTool('pen')" class="annotation-tool-btn active px-3 py-1.5 rounded-full bg-white border border-stone-200 shadow-sm text-stone-600 hover:text-stone-900 hover:border-emerald-300 flex items-center gap-1 text-xs font-bold transition cursor-pointer" title="Fine Pen (P)">
-            <i class="fa-solid fa-pen"></i> <span class="hidden sm:inline">Pen</span>
-          </button>
-          <!-- Highlighter -->
-          <button type="button" id="toolBtnHighlighter" onclick="selectAnnotationTool('highlighter')" class="annotation-tool-btn px-3 py-1.5 rounded-full bg-white border border-stone-200 shadow-sm text-stone-600 hover:text-stone-900 hover:border-emerald-300 flex items-center gap-1 text-xs font-bold transition cursor-pointer" title="Highlighter / Marker (H)">
-            <i class="fa-solid fa-highlighter text-amber-400"></i> <span class="hidden sm:inline">Highlighter</span>
-          </button>
-          <!-- Eraser -->
-          <button type="button" id="toolBtnEraser" onclick="selectAnnotationTool('eraser')" class="annotation-tool-btn px-3 py-1.5 rounded-full bg-white border border-stone-200 shadow-sm text-stone-600 hover:text-stone-900 hover:border-emerald-300 flex items-center gap-1 text-xs font-bold transition cursor-pointer" title="Eraser (E)">
-            <i class="fa-solid fa-eraser text-rose-400"></i> <span class="hidden sm:inline">Eraser</span>
-          </button>
-
-          <div class="w-[1px] h-5 bg-stone-200 mx-1 hidden sm:block"></div>
-
-          <!-- Shapes Selector -->
-          <div class="flex items-center bg-white rounded-full p-0.5 border border-stone-200 shadow-sm">
-            <button type="button" id="toolBtnLine" onclick="selectAnnotationTool('line')" class="annotation-tool-btn w-7 h-7 rounded-full hover:bg-emerald-50 text-stone-500 hover:text-emerald-700 flex items-center justify-center transition cursor-pointer" title="Line (L)">
-              <i class="fa-solid fa-slash text-[11px]"></i>
-            </button>
-            <button type="button" id="toolBtnArrow" onclick="selectAnnotationTool('arrow')" class="annotation-tool-btn w-7 h-7 rounded-full hover:bg-emerald-50 text-stone-500 hover:text-emerald-700 flex items-center justify-center transition cursor-pointer" title="Arrow (A)">
-              <i class="fa-solid fa-arrow-right text-[11px]"></i>
-            </button>
-            <button type="button" id="toolBtnRect" onclick="selectAnnotationTool('rect')" class="annotation-tool-btn w-7 h-7 rounded-full hover:bg-emerald-50 text-stone-500 hover:text-emerald-700 flex items-center justify-center transition cursor-pointer" title="Rectangle (R)">
-              <i class="fa-regular fa-square text-[11px]"></i>
-            </button>
-            <button type="button" id="toolBtnCircle" onclick="selectAnnotationTool('circle')" class="annotation-tool-btn w-7 h-7 rounded-full hover:bg-emerald-50 text-stone-500 hover:text-emerald-700 flex items-center justify-center transition cursor-pointer" title="Circle (C)">
-              <i class="fa-regular fa-circle text-[11px]"></i>
-            </button>
-            <button type="button" id="toolBtnText" onclick="selectAnnotationTool('text')" class="annotation-tool-btn w-7 h-7 rounded-full hover:bg-emerald-50 text-stone-500 hover:text-emerald-700 flex items-center justify-center transition cursor-pointer" title="Text Label (T)">
-              <i class="fa-solid fa-font text-[11px]"></i>
-            </button>
-          </div>
-
-          <div class="w-[1px] h-5 bg-stone-200 mx-1 hidden sm:block"></div>
-
-          <!-- Stroke Size Selector -->
-          <select id="annotationStrokeSelect" onchange="setAnnotationStroke(this.value)" class="bg-white text-stone-600 text-xs rounded-full px-2.5 py-1 border border-stone-200 shadow-sm cursor-pointer" title="Stroke Thickness">
-            <option value="2">Fine (2px)</option>
-            <option value="4" selected>Medium (4px)</option>
-            <option value="8">Bold (8px)</option>
-            <option value="16">Broad (16px)</option>
-          </select>
-
-          <!-- Colors Palette -->
-          <div class="flex items-center gap-1.5 ml-1">
-            <button type="button" onclick="setAnnotationColor('#dc2626')" class="annotation-color-btn w-5 h-5 rounded-full bg-red-600 transition border border-black/10 shadow-sm active cursor-pointer" data-color="#dc2626" title="Red"></button>
-            <button type="button" onclick="setAnnotationColor('#16a34a')" class="annotation-color-btn w-5 h-5 rounded-full bg-emerald-600 transition border border-black/10 shadow-sm cursor-pointer" data-color="#16a34a" title="Green"></button>
-            <button type="button" onclick="setAnnotationColor('#2563eb')" class="annotation-color-btn w-5 h-5 rounded-full bg-blue-600 transition border border-black/10 shadow-sm cursor-pointer" data-color="#2563eb" title="Blue"></button>
-            <button type="button" onclick="setAnnotationColor('#eab308')" class="annotation-color-btn w-5 h-5 rounded-full bg-yellow-500 transition border border-black/10 shadow-sm cursor-pointer" data-color="#eab308" title="Gold / Yellow"></button>
-            <button type="button" onclick="setAnnotationColor('#111827')" class="annotation-color-btn w-5 h-5 rounded-full bg-black transition border border-black/20 shadow-sm cursor-pointer" data-color="#111827" title="Black"></button>
-            <button type="button" onclick="setAnnotationColor('#ffffff')" class="annotation-color-btn w-5 h-5 rounded-full bg-white transition border border-stone-300 shadow-sm cursor-pointer" data-color="#ffffff" title="White"></button>
-          </div>
-        </div>
-
-        <!-- Annotation Actions -->
-        <div class="flex items-center gap-1.5">
-          <button type="button" onclick="undoAnnotation()" class="px-3 py-1 bg-white hover:bg-stone-50 border border-stone-200 shadow-sm text-stone-500 rounded-full text-xs font-bold transition flex items-center gap-1 cursor-pointer" title="Undo (Ctrl+Z)">
-            <i class="fa-solid fa-rotate-left"></i> <span class="hidden sm:inline">Undo</span>
-          </button>
-          <button type="button" onclick="redoAnnotation()" class="px-3 py-1 bg-white hover:bg-stone-50 border border-stone-200 shadow-sm text-stone-500 rounded-full text-xs font-bold transition flex items-center gap-1 cursor-pointer" title="Redo (Ctrl+Y)">
-            <i class="fa-solid fa-rotate-right"></i> <span class="hidden sm:inline">Redo</span>
-          </button>
-          <button type="button" onclick="clearAnnotationCanvas()" class="px-3 py-1 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-full text-xs font-bold transition flex items-center gap-1 border border-rose-200 shadow-sm cursor-pointer" title="Clear Canvas">
-            <i class="fa-solid fa-trash-can"></i> <span class="hidden sm:inline">Clear</span>
-          </button>
-          <button type="button" id="btnSaveAnnotatedPages" onclick="saveAnnotatedPages()" class="px-3.5 py-1 bg-gradient-to-b from-emerald-500 to-emerald-700 hover:from-emerald-400 hover:to-emerald-600 text-white rounded-full text-xs font-black transition flex items-center gap-1 shadow-md shadow-emerald-600/25 cursor-pointer" title="Save annotated pages to the student's lesson">
-            <i class="fa-solid fa-cloud-arrow-up"></i> <span class="hidden sm:inline">Save Pages</span>
           </button>
         </div>
       </div>
@@ -3198,7 +3122,6 @@ font-family: var(--font-num) !important;
             <div id="readerCanvasWrapper" class="relative inline-block max-h-[80vh] max-w-full origin-center select-none">
               <img id="readerPageImg" src="" alt="Document Page" 
                 class="max-h-[80vh] w-auto max-w-full rounded shadow-[0_24px_45px_rgba(74,60,35,0.35),0_0_0_1px_rgba(74,60,35,0.10)] object-contain bg-white block select-none pointer-events-none transition-shadow" />
-              <canvas id="readerAnnotationCanvas" class="absolute inset-0 w-full h-full pointer-events-none cursor-crosshair z-10 rounded"></canvas>
             </div>
           </div>
 
@@ -3225,7 +3148,7 @@ font-family: var(--font-num) !important;
       </div>
 
       <!-- BOTTOM SCRUB NAVIGATION BAR -->
-      <div class="bg-white px-4 py-2 border-t border-stone-200 flex items-center justify-between gap-3 text-xs font-medium z-20 shrink-0">
+      <div id="readerBottomBar" class="bg-white px-4 py-2 border-t border-stone-200 flex items-center justify-between gap-3 text-xs font-medium relative z-[210] shrink-0">
         <button onclick="changeReaderPage(-1)" id="btnReaderPrevBottom" class="px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-500 hover:text-stone-900 flex items-center gap-1.5 transition">
           <i class="fa-solid fa-chevron-left text-[10px]"></i> <span class="hidden sm:inline">Previous</span>
         </button>
@@ -7168,8 +7091,7 @@ font-family: var(--font-num) !important;
     function releaseClaimedAnnotatedPages(pageKeys) {
       (pageKeys || []).forEach(pageKey => {
         if (typeof ANNOTATION_SAVED !== 'undefined') delete ANNOTATION_SAVED[pageKey];
-        if (typeof ANNOTATION_STORE !== 'undefined') delete ANNOTATION_STORE[pageKey];
-        if (typeof ANNOTATION_UNDO_STACK !== 'undefined') delete ANNOTATION_UNDO_STACK[pageKey];
+        if (typeof annDeletePageMarks === 'function') annDeletePageMarks(pageKey);
       });
     }
 
@@ -7734,6 +7656,7 @@ font-family: var(--font-num) !important;
       document.getElementById('modalDigitalBookReader').classList.add('flex');
       pushTeacherModalHistory('modalDigitalBookReader');
       setupReaderPanning();
+      if (typeof annReaderOpened === 'function') annReaderOpened();
       renderReaderCurrentPage();
     }
 
@@ -7799,6 +7722,7 @@ font-family: var(--font-num) !important;
 
     function renderReaderCurrentPage() {
       if (!CURRENT_READER_BOOK) return;
+      if (typeof annSyncReaderPageKey === 'function') annSyncReaderPageKey();
       const book = CURRENT_READER_BOOK;
       const isParaBased = (book.category === 'quran' || book.category === 'tafseer' || !!book.paras_data || !!book.paras);
       const paraPages = isParaBased && typeof getBookParaPages === 'function' ? getBookParaPages(book, CURRENT_READER_PARA) : [];
@@ -7947,9 +7871,6 @@ font-family: var(--font-num) !important;
           img.style.display = '';
           if (spinner) spinner.classList.add('hidden');
           applyReaderZoom();
-          if (typeof resizeAndSyncAnnotationCanvas === 'function') {
-            resizeAndSyncAnnotationCanvas();
-          }
           // Preload next & previous pages for instant flip
           if (typeof CURRICULUM_DATA !== 'undefined' && typeof CURRICULUM_DATA.getPageUrl === 'function') {
             if (CURRENT_READER_PAGE < maxPages) { new Image().src = CURRICULUM_DATA.getPageUrl(book.id, CURRENT_READER_PAGE + 1, CURRENT_READER_PARA, book.language); }
@@ -7977,9 +7898,6 @@ font-family: var(--font-num) !important;
           img.src = fallback;
           if (spinner) spinner.classList.add('hidden');
           applyReaderZoom();
-          if (typeof resizeAndSyncAnnotationCanvas === 'function') {
-            resizeAndSyncAnnotationCanvas();
-          }
         };
         loadTeacherReaderPageImage(img, pageUrl, function (status) {
           if (status === 401) {
@@ -8182,10 +8100,6 @@ font-family: var(--font-num) !important;
       }
       const lbl = document.getElementById('readerZoomLevel');
       if (lbl) lbl.innerText = `${Math.round(CURRENT_READER_ZOOM * 100)}%`;
-      // Keep the annotation canvas matched to the page's new layout size.
-      if (typeof resizeAndSyncAnnotationCanvas === 'function') {
-        resizeAndSyncAnnotationCanvas();
-      }
       updateReaderPanCursor();
     }
 
@@ -8249,7 +8163,7 @@ font-family: var(--font-num) !important;
     function updateReaderPanCursor() {
       const area = document.getElementById('readerContentArea');
       if (!area) return;
-      const canPan = CURRENT_READER_ZOOM > 1.0 && !ANNOTATION_ACTIVE;
+      const canPan = CURRENT_READER_ZOOM > 1.0 && !(typeof annEditorIsOpen === 'function' && annEditorIsOpen());
       area.style.cursor = canPan ? 'grab' : '';
     }
 
@@ -8264,7 +8178,7 @@ font-family: var(--font-num) !important;
 
       area.addEventListener('mousedown', function(e) {
         if (CURRENT_READER_ZOOM <= 1.0) return;
-        if (ANNOTATION_ACTIVE) return;
+        if (typeof annEditorIsOpen === 'function' && annEditorIsOpen()) return;
         if (e.button !== 0 && e.button !== 1) return; // Left or middle mouse click
 
         READER_IS_PANNING = true;
@@ -8301,17 +8215,25 @@ font-family: var(--font-num) !important;
     }
 
     // Annotated Pages: closing the reader must never silently carry
-    // markings into the next student's session (the old engine never
-    // cleared ANNOTATION_STORE at all, so one student's marks reappeared
-    // for the next). Rules: a Save still uploading blocks the close;
+    // markings into the next student's session (marks live in
+    // localStorage now, so the close path clears them explicitly).
+    // Rules: a Save still uploading blocks the close;
     // UNSAVED (dirty) markings need a conscious discard via lmsConfirm;
     // pages already uploaded with Save Pages stay staged in
     // ANNOTATION_SAVED for the end-class merge, while their on-screen
     // marks are cleared so the next reader session starts clean.
-    function closeDigitalBookReader(popHistory = true) {
+    async function closeDigitalBookReader(popHistory = true) {
       if (typeof ANNOTATION_SAVE_IN_FLIGHT !== 'undefined' && ANNOTATION_SAVE_IN_FLIGHT) {
         lmsNotify('Annotated pages are still saving — please wait a moment, then close.', { type: 'error' });
         return;
+      }
+      // Reconcile mark state first: a stroke finished a beat ago
+      // (or marks discovered from storage) must count as dirty
+      // before we ask about discarding.
+      if (typeof window !== 'undefined' && window.LMSAnnotations) window.LMSAnnotations.beforePageChange();
+      if (typeof ANN_SCAN_PROMISE !== 'undefined' && ANN_SCAN_PROMISE) { try { await ANN_SCAN_PROMISE; } catch (e) {} }
+      if (typeof ANN_CURRENT_PAGE_KEY !== 'undefined' && ANN_CURRENT_PAGE_KEY && typeof annSyncPageMarkState === 'function') {
+        await annSyncPageMarkState(ANN_CURRENT_PAGE_KEY, { recordRectIfChanged: true });
       }
       const dirty = (typeof annotationDirtyPageKeys === 'function') ? annotationDirtyPageKeys() : [];
       if (dirty.length > 0 && typeof lmsConfirm === 'function') {
@@ -8340,7 +8262,7 @@ font-family: var(--font-num) !important;
         if (AlHudaInteractiveQaida.closeMakharijTeethReferenceModal) AlHudaInteractiveQaida.closeMakharijTeethReferenceModal();
       }
       resetReaderZoom();
-      ANNOTATION_IS_DRAWING = false;
+      if (typeof annReaderClosed === 'function') annReaderClosed();
       document.getElementById('modalDigitalBookReader').classList.add('hidden');
       document.getElementById('modalDigitalBookReader').classList.remove('flex');
       CURRENT_READER_BOOK = null;
@@ -8348,31 +8270,64 @@ font-family: var(--font-num) !important;
     }
 
     // ============================================================
-    // WHITEBOARD & PAGE ANNOTATION ENGINE (TASKS 7, 8, 9)
+    // ANNOTATION EDITOR (2026-12-28 replacement) + ANNOTATED PAGES
+    // ------------------------------------------------------------
+    // The marking tools are the owner-supplied LMS Annotations
+    // package (js/annotations.js + css/annotations.css +
+    // emoji-data.json, added EXACTLY as supplied — do not edit
+    // those files; all integration lives in this glue block).
+    // The old in-reader toolbar/canvas/action engine is removed.
+    //
+    // The SAVE backend is unchanged: Save Pages still flattens
+    // every marked page of the current book (original page +
+    // markings at natural size), uploads each via
+    // LessonHistory.uploadLessonImageOrThrow, and stages the R2
+    // keys in ANNOTATION_SAVED with a student/class context
+    // snapshot for the end-class merge. The only change is where
+    // the markings layer comes from: the new editor stores each
+    // page's marks as a full-screen PNG in localStorage
+    // ("ann-editor-<pageKey>"), so the composite crops that PNG
+    // to the book page's on-screen rectangle instead of replaying
+    // old action objects.
+    //
+    // ALIGNMENT MODEL (important): the editor's marks canvas is
+    // fixed to the screen, not glued to the page. A mark is only
+    // aligned with the page at the scroll/zoom state it was drawn
+    // in. The glue therefore records the page image's rectangle
+    // (plus viewport size) in localStorage meta every time marks
+    // change on the current page, and the save composite crops
+    // with that recorded rectangle. A marked page with NO recorded
+    // rectangle (e.g. marked before this glue existed, or storage
+    // was partly cleared) is never uploaded misaligned: Save
+    // skips it and tells the teacher to open that page and press
+    // Save Pages there (viewing the page records the rectangle,
+    // after the teacher has seen the marks sitting on the page).
+    // Scrolling/zooming between strokes on one page shifts the
+    // earlier strokes relative to the page — the composite uses
+    // the rectangle from the LAST stroke, so teachers should mark
+    // a page at one scroll/zoom position, then Save.
     // ============================================================
-    let ANNOTATION_ACTIVE = false;
-    let ANNOTATION_CURRENT_TOOL = 'pen'; // 'pen' | 'highlighter' | 'eraser' | 'line' | 'arrow' | 'rect' | 'circle' | 'text'
-    let ANNOTATION_CURRENT_COLOR = '#dc2626'; // default Red
-    let ANNOTATION_CURRENT_STROKE = 4; // 2, 4, 8, 16
-    let ANNOTATION_STORE = {}; // pageKey -> array of action objects
-    let ANNOTATION_UNDO_STACK = {}; // pageKey -> array of undone actions
-    // Annotated Pages (2026-11-06): pages the teacher has uploaded with
-    // Save Pages, staged client-side until the end-class save merges
-    // them into the lesson record. pageKey -> { key, bookId, para, page,
-    // origPage, actionCount, fingerprint, context }. `context` is the
-    // student/class snapshot captured when Save Pages was pressed; the
-    // merge (saveAttendanceAndLessonNotes / handleAdvanceClassSubmit)
-    // claims only entries whose snapshot and book match that lesson, so
-    // a page can never attach to the wrong student.
+    // Annotated Pages: pages the teacher has uploaded with Save
+    // Pages, staged client-side until the end-class save merges
+    // them into the lesson record. pageKey -> { key, bookId, para,
+    // page, origPage, actionCount, fingerprint, context }.
+    // `context` is the student/class snapshot captured when Save
+    // Pages was pressed; the merge (saveAttendanceAndLessonNotes /
+    // handleAdvanceClassSubmit) claims only entries whose snapshot
+    // and book match that lesson, so a page can never attach to
+    // the wrong student. actionCount is kept for record shape
+    // compatibility; the new editor stores one marks layer per
+    // page, so it is always 1.
     let ANNOTATION_SAVED = {};
     let ANNOTATION_SAVE_IN_FLIGHT = false;
     let ANNOTATION_SAVE_FAILED = false;
     let ANNOTATION_STAGING_SEQ = 0;
-    let ANNOTATION_IS_DRAWING = false;
-    let ANNOTATION_STROKE_POINTS = [];
-    let ANNOTATION_SHAPE_START = null;
-    let ANNOTATION_SHAPE_END = null;
-    let ANNOTATION_LISTENERS_INITIALIZED = false;
+    let ANN_EDITOR_READY = false;
+    let ANN_CURRENT_PAGE_KEY = null;
+    let ANN_SCAN_PROMISE = null;
+    let ANN_BLANK_CACHE = { fp: null, blank: false };
+    const ANN_META_KEY = 'lms-teacher-ann-meta-v1';
+    const ANN_MARKS_PREFIX = 'ann-editor-'; // package default storagePrefix
 
     function getReaderPageKey() {
       const bId = CURRENT_READER_BOOK ? (CURRENT_READER_BOOK.id || 'book') : 'book';
@@ -8380,488 +8335,6 @@ font-family: var(--font-num) !important;
       const page = CURRENT_READER_PAGE || 1;
       return `${bId}_para${para}_p${page}`;
     }
-
-    function toggleReaderWhiteboard() {
-      ANNOTATION_ACTIVE = !ANNOTATION_ACTIVE;
-      const tb = document.getElementById('readerAnnotationToolbar');
-      const canvas = document.getElementById('readerAnnotationCanvas');
-      const btn = document.getElementById('btnToggleWhiteboard');
-
-      if (ANNOTATION_ACTIVE) {
-        if (tb) tb.classList.remove('hidden');
-        if (canvas) {
-          canvas.classList.remove('pointer-events-none');
-          canvas.classList.add('pointer-events-auto');
-        }
-        if (btn) {
-          btn.classList.add('ring-2', 'ring-emerald-300', 'ring-offset-1');
-        }
-        initAnnotationCanvasListeners();
-        resizeAndSyncAnnotationCanvas();
-      } else {
-        if (tb) tb.classList.add('hidden');
-        if (canvas) {
-          canvas.classList.add('pointer-events-none');
-          canvas.classList.remove('pointer-events-auto');
-        }
-        if (btn) {
-          btn.classList.remove('ring-2', 'ring-emerald-300', 'ring-offset-1');
-        }
-      }
-      updateReaderPanCursor();
-    }
-
-    function selectAnnotationTool(toolName) {
-      ANNOTATION_CURRENT_TOOL = toolName;
-      // Sleek toolbar (2026-10-29): the selected tool is shown by the
-      // .annotation-tool-btn.active CSS (soft emerald gradient). The old
-      // code painted every button dark zinc on each selection,
-      // which is why the toolbar kept turning dark after the redesign.
-      document.querySelectorAll('.annotation-tool-btn').forEach(btn => {
-        btn.classList.remove('active');
-      });
-
-      const map = {
-        'pen': 'toolBtnPen',
-        'highlighter': 'toolBtnHighlighter',
-        'eraser': 'toolBtnEraser',
-        'line': 'toolBtnLine',
-        'arrow': 'toolBtnArrow',
-        'rect': 'toolBtnRect',
-        'circle': 'toolBtnCircle',
-        'text': 'toolBtnText'
-      };
-      const activeEl = document.getElementById(map[toolName]);
-      if (activeEl) {
-        activeEl.classList.add('active');
-      }
-
-      const canvas = document.getElementById('readerAnnotationCanvas');
-      if (canvas) {
-        if (toolName === 'eraser') {
-          canvas.style.cursor = 'cell';
-        } else if (toolName === 'text') {
-          canvas.style.cursor = 'text';
-        } else {
-          canvas.style.cursor = 'crosshair';
-        }
-      }
-    }
-
-    function setAnnotationColor(hex) {
-      ANNOTATION_CURRENT_COLOR = hex;
-      document.querySelectorAll('.annotation-color-btn').forEach(b => {
-        if (b.getAttribute('data-color') === hex) {
-          b.classList.add('ring-2', 'ring-white', 'scale-110', 'active');
-        } else {
-          b.classList.remove('ring-2', 'ring-white', 'scale-110', 'active');
-        }
-      });
-    }
-
-    function setAnnotationStroke(val) {
-      ANNOTATION_CURRENT_STROKE = Number(val) || 4;
-    }
-
-    function resizeAndSyncAnnotationCanvas() {
-      const canvas = document.getElementById('readerAnnotationCanvas');
-      const img = document.getElementById('readerPageImg');
-      if (!canvas || !img) return;
-
-      const w = img.clientWidth;
-      const h = img.clientHeight;
-      if (w === 0 || h === 0) return;
-
-      const dpr = window.devicePixelRatio || 1;
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-      canvas.style.width = `${w}px`;
-      canvas.style.height = `${h}px`;
-
-      redrawCurrentPageAnnotations();
-    }
-
-    function redrawCurrentPageAnnotations() {
-      const canvas = document.getElementById('readerAnnotationCanvas');
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      const dpr = window.devicePixelRatio || 1;
-      const w = parseFloat(canvas.style.width) || (canvas.width / dpr);
-      const h = parseFloat(canvas.style.height) || (canvas.height / dpr);
-
-      ctx.resetTransform ? ctx.resetTransform() : ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.scale(dpr, dpr);
-
-      const pageKey = getReaderPageKey();
-      const actions = ANNOTATION_STORE[pageKey] || [];
-      actions.forEach(action => {
-        drawSingleAnnotationAction(ctx, action, w, h);
-      });
-    }
-
-    function drawSingleAnnotationAction(ctx, action, w, h) {
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
-      if (action.type === 'pen') {
-        ctx.strokeStyle = action.color;
-        ctx.lineWidth = action.strokeWidth;
-        const pts = action.points || [];
-        if (pts.length > 0) {
-          ctx.beginPath();
-          ctx.moveTo(pts[0].x * w, pts[0].y * h);
-          for (let i = 1; i < pts.length; i++) {
-            ctx.lineTo(pts[i].x * w, pts[i].y * h);
-          }
-          ctx.stroke();
-        }
-      } else if (action.type === 'highlighter') {
-        ctx.strokeStyle = action.color;
-        ctx.lineWidth = action.strokeWidth * 3.5;
-        ctx.globalAlpha = 0.35;
-        const pts = action.points || [];
-        if (pts.length > 0) {
-          ctx.beginPath();
-          ctx.moveTo(pts[0].x * w, pts[0].y * h);
-          for (let i = 1; i < pts.length; i++) {
-            ctx.lineTo(pts[i].x * w, pts[i].y * h);
-          }
-          ctx.stroke();
-        }
-      } else if (action.type === 'line') {
-        ctx.strokeStyle = action.color;
-        ctx.lineWidth = action.strokeWidth;
-        ctx.beginPath();
-        ctx.moveTo(action.start.x * w, action.start.y * h);
-        ctx.lineTo(action.end.x * w, action.end.y * h);
-        ctx.stroke();
-      } else if (action.type === 'arrow') {
-        ctx.strokeStyle = action.color;
-        ctx.fillStyle = action.color;
-        ctx.lineWidth = action.strokeWidth;
-        const sx = action.start.x * w, sy = action.start.y * h;
-        const ex = action.end.x * w, ey = action.end.y * h;
-        // Shaft
-        ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.lineTo(ex, ey);
-        ctx.stroke();
-        // Head
-        const angle = Math.atan2(ey - sy, ex - sx);
-        const headLen = Math.max(12, action.strokeWidth * 3.2);
-        ctx.beginPath();
-        ctx.moveTo(ex, ey);
-        ctx.lineTo(ex - headLen * Math.cos(angle - Math.PI / 6), ey - headLen * Math.sin(angle - Math.PI / 6));
-        ctx.lineTo(ex - headLen * Math.cos(angle + Math.PI / 6), ey - headLen * Math.sin(angle + Math.PI / 6));
-        ctx.closePath();
-        ctx.fill();
-      } else if (action.type === 'rect') {
-        ctx.strokeStyle = action.color;
-        ctx.lineWidth = action.strokeWidth;
-        const rx = Math.min(action.start.x, action.end.x) * w;
-        const ry = Math.min(action.start.y, action.end.y) * h;
-        const rw = Math.abs(action.end.x - action.start.x) * w;
-        const rh = Math.abs(action.end.y - action.start.y) * h;
-        ctx.strokeRect(rx, ry, rw, rh);
-      } else if (action.type === 'circle') {
-        ctx.strokeStyle = action.color;
-        ctx.lineWidth = action.strokeWidth;
-        const cx = ((action.start.x + action.end.x) / 2) * w;
-        const cy = ((action.start.y + action.end.y) / 2) * h;
-        const rx = Math.abs(action.end.x - action.start.x) * w / 2;
-        const ry = Math.abs(action.end.y - action.start.y) * h / 2;
-        ctx.beginPath();
-        ctx.ellipse(cx, cy, Math.max(2, rx), Math.max(2, ry), 0, 0, 2 * Math.PI);
-        ctx.stroke();
-      } else if (action.type === 'text') {
-        ctx.fillStyle = action.color;
-        ctx.font = `bold ${action.fontSize || 18}px sans-serif`;
-        ctx.fillText(action.text, action.x * w, action.y * h);
-      }
-      ctx.restore();
-    }
-
-    function initAnnotationCanvasListeners() {
-      if (ANNOTATION_LISTENERS_INITIALIZED) return;
-      const canvas = document.getElementById('readerAnnotationCanvas');
-      if (!canvas) return;
-
-      const getNormPoint = (e) => {
-        const rect = canvas.getBoundingClientRect();
-        const cssX = e.clientX - rect.left;
-        const cssY = e.clientY - rect.top;
-        const x = Math.max(0, Math.min(1, cssX / rect.width));
-        const y = Math.max(0, Math.min(1, cssY / rect.height));
-        return { x, y, cssX, cssY, rectWidth: rect.width, rectHeight: rect.height };
-      };
-
-      const eraseNearCoords = (pt) => {
-        const pageKey = getReaderPageKey();
-        const actions = ANNOTATION_STORE[pageKey] || [];
-        if (actions.length === 0) return;
-
-        const threshold = 18;
-        const w = pt.rectWidth;
-        const h = pt.rectHeight;
-        let modified = false;
-
-        const filtered = actions.filter(action => {
-          let hits = false;
-          if (action.type === 'pen' || action.type === 'highlighter') {
-            for (let i = 0; i < action.points.length; i++) {
-              const px = action.points[i].x * w;
-              const py = action.points[i].y * h;
-              const dist = Math.hypot(px - pt.cssX, py - pt.cssY);
-              if (dist <= threshold) { hits = true; break; }
-            }
-          } else if (action.type === 'line' || action.type === 'arrow') {
-            const x1 = action.start.x * w, y1 = action.start.y * h;
-            const x2 = action.end.x * w, y2 = action.end.y * h;
-            const l2 = (x2 - x1) ** 2 + (y2 - y1) ** 2;
-            let dist = 999;
-            if (l2 === 0) {
-              dist = Math.hypot(pt.cssX - x1, pt.cssY - y1);
-            } else {
-              let t = ((pt.cssX - x1) * (x2 - x1) + (pt.cssY - y1) * (y2 - y1)) / l2;
-              t = Math.max(0, Math.min(1, t));
-              dist = Math.hypot(pt.cssX - (x1 + t * (x2 - x1)), pt.cssY - (y1 + t * (y2 - y1)));
-            }
-            if (dist <= threshold) hits = true;
-          } else if (action.type === 'rect') {
-            const rx = Math.min(action.start.x, action.end.x) * w;
-            const ry = Math.min(action.start.y, action.end.y) * h;
-            const rw = Math.abs(action.end.x - action.start.x) * w;
-            const rh = Math.abs(action.end.y - action.start.y) * h;
-            if (pt.cssX >= rx - 8 && pt.cssX <= rx + rw + 8 && pt.cssY >= ry - 8 && pt.cssY <= ry + rh + 8) {
-              hits = true;
-            }
-          } else if (action.type === 'circle') {
-            const cx = ((action.start.x + action.end.x) / 2) * w;
-            const cy = ((action.start.y + action.end.y) / 2) * h;
-            const rx = Math.abs(action.end.x - action.start.x) * w / 2;
-            const ry = Math.abs(action.end.y - action.start.y) * h / 2;
-            const normDist = ((pt.cssX - cx) ** 2) / ((rx + 10) ** 2) + ((pt.cssY - cy) ** 2) / ((ry + 10) ** 2);
-            if (normDist <= 1.25) hits = true;
-          } else if (action.type === 'text') {
-            const tx = action.x * w;
-            const ty = action.y * h;
-            if (Math.hypot(pt.cssX - tx, pt.cssY - ty) <= 30) hits = true;
-          }
-
-          if (hits) {
-            modified = true;
-            if (!ANNOTATION_UNDO_STACK[pageKey]) ANNOTATION_UNDO_STACK[pageKey] = [];
-            ANNOTATION_UNDO_STACK[pageKey].push(action);
-            return false;
-          }
-          return true;
-        });
-
-        if (modified) {
-          ANNOTATION_STORE[pageKey] = filtered;
-          redrawCurrentPageAnnotations();
-        }
-      };
-
-      canvas.addEventListener('pointerdown', async (e) => {
-        if (!ANNOTATION_ACTIVE) return;
-        e.preventDefault();
-        try { canvas.setPointerCapture(e.pointerId); } catch(err) {}
-
-        const pt = getNormPoint(e);
-        ANNOTATION_IS_DRAWING = true;
-
-        if (ANNOTATION_CURRENT_TOOL === 'eraser') {
-          eraseNearCoords(pt);
-          return;
-        }
-
-        if (ANNOTATION_CURRENT_TOOL === 'text') {
-          ANNOTATION_IS_DRAWING = false;
-          const textInput = await lmsPrompt('Enter annotation text label:');
-          if (textInput && textInput.trim()) {
-            const pageKey = getReaderPageKey();
-            if (!ANNOTATION_STORE[pageKey]) ANNOTATION_STORE[pageKey] = [];
-            ANNOTATION_STORE[pageKey].push({
-              id: Date.now() + Math.random(),
-              type: 'text',
-              text: textInput.trim(),
-              color: ANNOTATION_CURRENT_COLOR,
-              fontSize: ANNOTATION_CURRENT_STROKE * 4 + 10,
-              x: pt.x,
-              y: pt.y
-            });
-            ANNOTATION_UNDO_STACK[pageKey] = [];
-            redrawCurrentPageAnnotations();
-          }
-          return;
-        }
-
-        if (ANNOTATION_CURRENT_TOOL === 'pen' || ANNOTATION_CURRENT_TOOL === 'highlighter') {
-          ANNOTATION_STROKE_POINTS = [{ x: pt.x, y: pt.y }];
-        } else {
-          ANNOTATION_SHAPE_START = { x: pt.x, y: pt.y };
-          ANNOTATION_SHAPE_END = { x: pt.x, y: pt.y };
-        }
-      });
-
-      canvas.addEventListener('pointermove', (e) => {
-        if (!ANNOTATION_ACTIVE || !ANNOTATION_IS_DRAWING) return;
-        e.preventDefault();
-        const pt = getNormPoint(e);
-
-        if (ANNOTATION_CURRENT_TOOL === 'eraser') {
-          eraseNearCoords(pt);
-          return;
-        }
-
-        if (ANNOTATION_CURRENT_TOOL === 'pen' || ANNOTATION_CURRENT_TOOL === 'highlighter') {
-          ANNOTATION_STROKE_POINTS.push({ x: pt.x, y: pt.y });
-          redrawCurrentPageAnnotations();
-          // Draw in-progress stroke. resetTransform first: the redraw
-          // leaves the transform at scale(dpr), and scaling again put
-          // the live stroke at dpr-squared coordinates (far from the
-          // pen on scaled displays) — owner report 2026-10-29.
-          const ctx = canvas.getContext('2d');
-          const dpr = window.devicePixelRatio || 1;
-          const w = parseFloat(canvas.style.width) || (canvas.width / dpr);
-          const h = parseFloat(canvas.style.height) || (canvas.height / dpr);
-          ctx.save();
-          if (ctx.resetTransform) ctx.resetTransform();
-          ctx.scale(dpr, dpr);
-          drawSingleAnnotationAction(ctx, {
-            type: ANNOTATION_CURRENT_TOOL,
-            color: ANNOTATION_CURRENT_COLOR,
-            strokeWidth: ANNOTATION_CURRENT_STROKE,
-            points: ANNOTATION_STROKE_POINTS
-          }, w, h);
-          ctx.restore();
-        } else {
-          // Shape tools: live dynamic rubber-banding
-          ANNOTATION_SHAPE_END = { x: pt.x, y: pt.y };
-          redrawCurrentPageAnnotations();
-          const ctx = canvas.getContext('2d');
-          const dpr = window.devicePixelRatio || 1;
-          const w = parseFloat(canvas.style.width) || (canvas.width / dpr);
-          const h = parseFloat(canvas.style.height) || (canvas.height / dpr);
-          ctx.save();
-          if (ctx.resetTransform) ctx.resetTransform();
-          ctx.scale(dpr, dpr);
-          drawSingleAnnotationAction(ctx, {
-            type: ANNOTATION_CURRENT_TOOL,
-            color: ANNOTATION_CURRENT_COLOR,
-            strokeWidth: ANNOTATION_CURRENT_STROKE,
-            start: ANNOTATION_SHAPE_START,
-            end: ANNOTATION_SHAPE_END
-          }, w, h);
-          ctx.restore();
-        }
-      });
-
-      const handlePointerEnd = (e) => {
-        if (!ANNOTATION_ACTIVE || !ANNOTATION_IS_DRAWING) return;
-        ANNOTATION_IS_DRAWING = false;
-        try { canvas.releasePointerCapture(e.pointerId); } catch(err) {}
-
-        const pageKey = getReaderPageKey();
-        if (!ANNOTATION_STORE[pageKey]) ANNOTATION_STORE[pageKey] = [];
-
-        if (ANNOTATION_CURRENT_TOOL === 'pen' || ANNOTATION_CURRENT_TOOL === 'highlighter') {
-          if (ANNOTATION_STROKE_POINTS.length > 1) {
-            ANNOTATION_STORE[pageKey].push({
-              id: Date.now() + Math.random(),
-              type: ANNOTATION_CURRENT_TOOL,
-              color: ANNOTATION_CURRENT_COLOR,
-              strokeWidth: ANNOTATION_CURRENT_STROKE,
-              points: [...ANNOTATION_STROKE_POINTS]
-            });
-            ANNOTATION_UNDO_STACK[pageKey] = [];
-          }
-          ANNOTATION_STROKE_POINTS = [];
-        } else if (['line', 'arrow', 'rect', 'circle'].includes(ANNOTATION_CURRENT_TOOL)) {
-          if (ANNOTATION_SHAPE_START && ANNOTATION_SHAPE_END) {
-            const dist = Math.hypot(ANNOTATION_SHAPE_END.x - ANNOTATION_SHAPE_START.x, ANNOTATION_SHAPE_END.y - ANNOTATION_SHAPE_START.y);
-            if (dist > 0.005) {
-              ANNOTATION_STORE[pageKey].push({
-                id: Date.now() + Math.random(),
-                type: ANNOTATION_CURRENT_TOOL,
-                color: ANNOTATION_CURRENT_COLOR,
-                strokeWidth: ANNOTATION_CURRENT_STROKE,
-                start: { ...ANNOTATION_SHAPE_START },
-                end: { ...ANNOTATION_SHAPE_END }
-              });
-              ANNOTATION_UNDO_STACK[pageKey] = [];
-            }
-          }
-          ANNOTATION_SHAPE_START = null;
-          ANNOTATION_SHAPE_END = null;
-        }
-
-        redrawCurrentPageAnnotations();
-      };
-
-      canvas.addEventListener('pointerup', handlePointerEnd);
-      canvas.addEventListener('pointercancel', handlePointerEnd);
-      window.addEventListener('pointerup', handlePointerEnd);
-      window.addEventListener('resize', () => {
-        if (ANNOTATION_ACTIVE) resizeAndSyncAnnotationCanvas();
-      });
-
-      ANNOTATION_LISTENERS_INITIALIZED = true;
-    }
-
-    function undoAnnotation() {
-      const pageKey = getReaderPageKey();
-      if (!ANNOTATION_STORE[pageKey] || ANNOTATION_STORE[pageKey].length === 0) return;
-      if (!ANNOTATION_UNDO_STACK[pageKey]) ANNOTATION_UNDO_STACK[pageKey] = [];
-      const action = ANNOTATION_STORE[pageKey].pop();
-      if (action && action.type === 'batch_clear' && action.actions) {
-        ANNOTATION_STORE[pageKey] = action.actions;
-      } else if (action) {
-        ANNOTATION_UNDO_STACK[pageKey].push(action);
-      }
-      redrawCurrentPageAnnotations();
-      if (typeof refreshAnnotationSaveButton === 'function') refreshAnnotationSaveButton();
-    }
-
-    function redoAnnotation() {
-      const pageKey = getReaderPageKey();
-      if (!ANNOTATION_UNDO_STACK[pageKey] || ANNOTATION_UNDO_STACK[pageKey].length === 0) return;
-      const action = ANNOTATION_UNDO_STACK[pageKey].pop();
-      if (action) {
-        if (!ANNOTATION_STORE[pageKey]) ANNOTATION_STORE[pageKey] = [];
-        ANNOTATION_STORE[pageKey].push(action);
-      }
-      redrawCurrentPageAnnotations();
-      if (typeof refreshAnnotationSaveButton === 'function') refreshAnnotationSaveButton();
-    }
-
-    function clearAnnotationCanvas() {
-      const pageKey = getReaderPageKey();
-      if (!ANNOTATION_STORE[pageKey] || ANNOTATION_STORE[pageKey].length === 0) return;
-      if (!ANNOTATION_UNDO_STACK[pageKey]) ANNOTATION_UNDO_STACK[pageKey] = [];
-      ANNOTATION_UNDO_STACK[pageKey].push({ type: 'batch_clear', actions: [...ANNOTATION_STORE[pageKey]] });
-      ANNOTATION_STORE[pageKey] = [];
-      redrawCurrentPageAnnotations();
-      if (typeof refreshAnnotationSaveButton === 'function') refreshAnnotationSaveButton();
-    }
-
-    // ============================================================
-    // ANNOTATED PAGES — SAVE FLOW (2026-11-06)
-    // ------------------------------------------------------------
-    // The old Save button downloaded a PNG of the current page to the
-    // teacher's device (removed entirely — no download path remains).
-    // Save Pages now flattens EVERY marked page of the current book
-    // (original page + the teacher's markings, at natural resolution),
-    // uploads each via LessonHistory.uploadLessonImageOrThrow (the
-    // THROWING uploader — never uploadToCloudflareR2, whose silent
-    // data-URL fallback would corrupt the record), and stages the
-    // returned R2 keys in ANNOTATION_SAVED. The end-class save merges
-    // the staged keys into the lesson record; until then the pages are
-    // uploaded but NOT yet attached, and the copy says exactly that.
-    // ============================================================
 
     // pageKey is `${bookId}_para${para}_p${page}` (getReaderPageKey);
     // the book id itself may contain underscores, so parse from the right.
@@ -8871,14 +8344,270 @@ font-family: var(--font-num) !important;
       return { bookId: m[1], para: Number(m[2]), page: Number(m[3]) };
     }
 
-    // Cheap change fingerprint for one page's action list: a page whose
-    // marks changed after saving must become dirty again even when the
-    // action COUNT is unchanged (erase one stroke, draw another).
-    function annotationFingerprint(actions) {
-      const s = JSON.stringify(actions || []);
+    // Cheap change fingerprint for one page's marks PNG: a page
+    // whose marks changed after saving must become dirty again even
+    // when the PNG byte length is unchanged (erase one stroke,
+    // draw another).
+    function annotationFingerprint(png) {
+      const s = String(png || '');
       let h = 0;
       for (let i = 0; i < s.length; i++) { h = ((h << 5) - h + s.charCodeAt(i)) | 0; }
       return s.length + ':' + h;
+    }
+
+    // ---- Glue meta (marked state + alignment rectangles) --------
+    // localStorage[ANN_META_KEY] = { pageKey: { marked, fp, rect } }
+    // rect = { x, y, w, h, vw, vh } — page image rect in CSS px and
+    // the viewport size when the marks were last changed.
+    function annMetaLoad() {
+      try {
+        const raw = localStorage.getItem(ANN_META_KEY);
+        const parsed = raw ? JSON.parse(raw) : null;
+        return (parsed && typeof parsed === 'object') ? parsed : {};
+      } catch (e) { return {}; }
+    }
+    function annMetaSave(meta) {
+      try { localStorage.setItem(ANN_META_KEY, JSON.stringify(meta || {})); } catch (e) { /* storage full/blocked: marks stay in the editor store */ }
+    }
+    function annMarksPng(pageKey) {
+      try { return localStorage.getItem(ANN_MARKS_PREFIX + pageKey); } catch (e) { return null; }
+    }
+    function annStoredPageKeys() {
+      const keys = [];
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (!k || k.indexOf(ANN_MARKS_PREFIX) !== 0) continue;
+          const pageKey = k.slice(ANN_MARKS_PREFIX.length);
+          if (/-history$/.test(pageKey)) continue;
+          if (parseReaderPageKey(pageKey)) keys.push(pageKey);
+        }
+      } catch (e) { /* storage unavailable */ }
+      return keys;
+    }
+    // Remove one page's marks, undo history and meta. Used when a
+    // lesson claims the page, when the reader closes (marks never
+    // leak into the next student's session), and when another
+    // book's unsaved marks are pruned on book open.
+    function annDeletePageMarks(pageKey) {
+      try {
+        localStorage.removeItem(ANN_MARKS_PREFIX + pageKey);
+        localStorage.removeItem(ANN_MARKS_PREFIX + pageKey + '-history');
+      } catch (e) { /* ignore */ }
+      const meta = annMetaLoad();
+      if (meta[pageKey]) { delete meta[pageKey]; annMetaSave(meta); }
+    }
+
+    // Is this marks PNG completely transparent? The editor saves a
+    // blank PNG for a page it merely visited, so existence alone
+    // never means "marked". A decode failure is treated as marked
+    // (never silently drop a teacher's work).
+    function annPngIsBlank(png) {
+      const fp = annotationFingerprint(png);
+      if (ANN_BLANK_CACHE.fp === fp) return Promise.resolve(ANN_BLANK_CACHE.blank);
+      return new Promise((resolve) => {
+        const done = (blank) => { ANN_BLANK_CACHE = { fp: fp, blank: blank }; resolve(blank); };
+        try {
+          const img = new Image();
+          img.onload = () => {
+            try {
+              const c = document.createElement('canvas');
+              c.width = 48; c.height = 48;
+              const ctx = c.getContext('2d');
+              ctx.drawImage(img, 0, 0, 48, 48);
+              const data = ctx.getImageData(0, 0, 48, 48).data;
+              for (let i = 3; i < data.length; i += 4) {
+                if (data[i] > 0) { done(false); return; }
+              }
+              done(true);
+            } catch (e) { done(false); }
+          };
+          img.onerror = () => done(false);
+          img.src = png;
+        } catch (e) { done(false); }
+      });
+    }
+
+    // The page image's current on-screen rectangle, or null when
+    // the image stage is not showing this page (text/interactive
+    // stage, image not loaded yet, or a different page is up).
+    function annCurrentPageRect(pageKey) {
+      if (pageKey !== ANN_CURRENT_PAGE_KEY && pageKey !== getReaderPageKey()) return null;
+      const img = document.getElementById('readerPageImg');
+      const stage = document.getElementById('readerImageStage');
+      if (!img || (stage && stage.classList.contains('hidden'))) return null;
+      if (!(img.naturalWidth > 0) || typeof img.getBoundingClientRect !== 'function') return null;
+      const r = img.getBoundingClientRect();
+      if (!(r.width > 0) || !(r.height > 0)) return null;
+      return {
+        x: r.left, y: r.top, w: r.width, h: r.height,
+        vw: (typeof innerWidth !== 'undefined' ? innerWidth : r.width),
+        vh: (typeof innerHeight !== 'undefined' ? innerHeight : r.height)
+      };
+    }
+
+    // Reconcile meta for one page with the editor's stored PNG:
+    // marked state, fingerprint, and (when asked, or when the
+    // marks just changed under our eyes) the alignment rectangle.
+    async function annSyncPageMarkState(pageKey, opts) {
+      opts = opts || {};
+      if (!pageKey) return null;
+      const png = annMarksPng(pageKey);
+      if (!png) {
+        const meta = annMetaLoad();
+        if (meta[pageKey] && meta[pageKey].marked) {
+          meta[pageKey].marked = false;
+          meta[pageKey].fp = null;
+          delete meta[pageKey].rect;
+          annMetaSave(meta);
+        }
+        return meta[pageKey] || null;
+      }
+      const fp = annotationFingerprint(png);
+      const blank = await annPngIsBlank(png);
+      const meta = annMetaLoad();
+      const entry = meta[pageKey] || {};
+      const changed = entry.fp !== fp;
+      entry.marked = !blank;
+      entry.fp = blank ? null : fp;
+      if (blank) {
+        delete entry.rect;
+      } else if (opts.recordRect || (opts.recordRectIfChanged && changed)) {
+        const rect = annCurrentPageRect(pageKey);
+        if (rect) entry.rect = rect;
+      }
+      meta[pageKey] = entry;
+      annMetaSave(meta);
+      return entry;
+    }
+
+    // Discover marks left in localStorage for this book (previous
+    // session, or pages marked before a reload) so marked/dirty
+    // state is truthful before Save or close decisions are made.
+    function annScanBookMarks(bookId) {
+      const keys = annStoredPageKeys().filter(k => {
+        const p = parseReaderPageKey(k);
+        return p && (!bookId || p.bookId === String(bookId));
+      });
+      ANN_SCAN_PROMISE = Promise.all(keys.map(k => annSyncPageMarkState(k, {}))).then(() => undefined);
+      return ANN_SCAN_PROMISE;
+    }
+
+    function annEditorIsOpen() {
+      return !!(typeof window !== 'undefined' && window.LMSAnnotations && window.LMSAnnotations.isOpen());
+    }
+
+    // Drawing happens inside the package; the glue learns marks
+    // changed from pointerup while the editor is open. Two delayed
+    // syncs catch async commits (undo/redo restore, text/emoji
+    // stamping) that save a beat after the pointer lifts.
+    let ANN_SYNC_TIMERS = [];
+    function annScheduleSync() {
+      const modal = document.getElementById('modalDigitalBookReader');
+      if (!modal || modal.classList.contains('hidden')) return;
+      if (!annEditorIsOpen()) return;
+      ANN_SYNC_TIMERS.forEach(t => clearTimeout(t));
+      ANN_SYNC_TIMERS = [60, 320].map(ms => setTimeout(() => {
+        if (ANN_CURRENT_PAGE_KEY) annSyncPageMarkState(ANN_CURRENT_PAGE_KEY, { recordRect: true });
+      }, ms));
+    }
+
+    function annEnsureEditor() {
+      if (ANN_EDITOR_READY) return;
+      if (typeof window === 'undefined' || !window.LMSAnnotations) return;
+      window.LMSAnnotations.init({
+        // Glue-owned current key: page globals change BEFORE the
+        // render that announces the new page, so the package must
+        // read the key the glue last committed, never live globals.
+        getPageKey: function () { return ANN_CURRENT_PAGE_KEY || getReaderPageKey(); },
+        emojiDataUrl: 'emoji-data.json'
+      });
+      ANN_EDITOR_READY = true;
+      window.addEventListener('resize', function () {
+        const modal = document.getElementById('modalDigitalBookReader');
+        if (modal && !modal.classList.contains('hidden')) annUpdateEditorClip();
+      });
+      document.addEventListener('pointerup', annScheduleSync, true);
+      document.addEventListener('pointercancel', annScheduleSync, true);
+    }
+
+    // Pen button + marks layer exist only while the reader is
+    // open. The package has no hide API, so the glue toggles its
+    // chrome (without modifying package code).
+    function annSetChromeVisible(show) {
+      const fab = document.getElementById('ann-pen-fab');
+      if (fab) fab.style.display = show ? 'flex' : 'none';
+      const canvas = document.getElementById('ann-pen-canvas');
+      if (canvas) canvas.style.display = show ? '' : 'none';
+      if (!show) {
+        ['ann-pen-bar', 'ann-editor-pen-flyout', 'ann-editor-shape-flyout',
+         'ann-editor-emoji-flyout', 'ann-editor-laser-flyout',
+         'ann-editor-magnifier-flyout', 'ann-editor-spotlight',
+         'ann-laser-canvas', 'ann-editor-magnifier', 'ann-editor-textbox']
+          .forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.style.display = 'none';
+          });
+      }
+    }
+
+    // Keep the editor layers clipped off the reader header/bottom
+    // bar (see the clip-path rule in <head>): the marks canvas is
+    // body-level z-200 while the reader modal is a z-95 stacking
+    // context, so without the clip it would swallow every click on
+    // Save Pages and the navigation while marking.
+    function annUpdateEditorClip() {
+      const top = document.getElementById('readerTopBar');
+      const bottom = document.getElementById('readerBottomBar');
+      const root = document.documentElement;
+      if (!root || !root.style) return;
+      const topPx = top ? Math.max(0, Math.round(top.getBoundingClientRect().bottom)) : 0;
+      const bottomPx = bottom ? Math.max(0, Math.round((typeof innerHeight !== 'undefined' ? innerHeight : 0) - bottom.getBoundingClientRect().top)) : 0;
+      root.style.setProperty('--ann-clip-top', topPx + 'px');
+      root.style.setProperty('--ann-clip-bottom', bottomPx + 'px');
+    }
+
+    function annReaderOpened() {
+      annEnsureEditor();
+      ANN_CURRENT_PAGE_KEY = getReaderPageKey();
+      annSetChromeVisible(true);
+      annUpdateEditorClip();
+      if (typeof window !== 'undefined' && window.LMSAnnotations) window.LMSAnnotations.afterPageChange();
+      annScanBookMarks(CURRENT_READER_BOOK && CURRENT_READER_BOOK.id);
+      refreshAnnotationSaveButton();
+    }
+
+    function annReaderClosed() {
+      // Marks were already cleared by clearAllAnnotationMarks on
+      // the close path (staged uploads survive in ANNOTATION_SAVED);
+      // here we only shut the editor UI down so nothing overlays
+      // the portal.
+      if (typeof window !== 'undefined' && window.LMSAnnotations && window.LMSAnnotations.isOpen()) {
+        window.LMSAnnotations.close();
+      }
+      // Closing the editor makes the package persist its (now
+      // blank) canvas under the current page key; remove that
+      // residue so no marks key survives the reader session.
+      if (ANN_CURRENT_PAGE_KEY) annDeletePageMarks(ANN_CURRENT_PAGE_KEY);
+      annSetChromeVisible(false);
+      ANN_CURRENT_PAGE_KEY = null;
+    }
+
+    // Called at the top of renderReaderCurrentPage: every page
+    // turn, para jump, slider jump and book change funnels through
+    // that render, so this one hook keeps each page's marks with
+    // its own page.
+    function annSyncReaderPageKey() {
+      if (!ANN_EDITOR_READY || !CURRENT_READER_BOOK) return;
+      const key = getReaderPageKey();
+      if (key === ANN_CURRENT_PAGE_KEY) return;
+      const oldKey = ANN_CURRENT_PAGE_KEY;
+      if (typeof window !== 'undefined' && window.LMSAnnotations) window.LMSAnnotations.beforePageChange();
+      if (oldKey) annSyncPageMarkState(oldKey, { recordRectIfChanged: true });
+      ANN_CURRENT_PAGE_KEY = key;
+      if (typeof window !== 'undefined' && window.LMSAnnotations) window.LMSAnnotations.afterPageChange();
+      annUpdateEditorClip();
+      annSyncPageMarkState(key, {});
     }
 
     // Who would these pages belong to? Resolved when Save Pages is
@@ -8911,10 +8640,11 @@ font-family: var(--font-num) !important;
     // Page keys of THIS book that carry markings, in lesson order
     // (para, then para-relative page) — the order `seq` follows.
     function annotationMarkedPageKeys(bookId) {
-      return Object.keys(ANNOTATION_STORE)
+      const meta = annMetaLoad();
+      return Object.keys(meta)
         .filter(k => {
           const p = parseReaderPageKey(k);
-          return p && p.bookId === String(bookId) && Array.isArray(ANNOTATION_STORE[k]) && ANNOTATION_STORE[k].length > 0;
+          return p && p.bookId === String(bookId) && meta[k] && meta[k].marked && !!annMarksPng(k);
         })
         .sort((a, b) => {
           const pa = parseReaderPageKey(a), pb = parseReaderPageKey(b);
@@ -8923,34 +8653,41 @@ font-family: var(--font-num) !important;
     }
 
     function annotationPageIsDirty(pageKey) {
-      const actions = ANNOTATION_STORE[pageKey];
-      if (!Array.isArray(actions) || actions.length === 0) return false;
+      const entry = annMetaLoad()[pageKey];
+      if (!entry || !entry.marked) return false;
       const saved = ANNOTATION_SAVED[pageKey];
       if (!saved) return true;
-      return saved.fingerprint !== annotationFingerprint(actions);
+      return saved.fingerprint !== entry.fp;
     }
 
     // Every page (any book) whose markings are not yet uploaded.
     function annotationDirtyPageKeys() {
-      return Object.keys(ANNOTATION_STORE).filter(k => annotationPageIsDirty(k));
+      const meta = annMetaLoad();
+      return Object.keys(meta).filter(k => meta[k] && meta[k].marked && annotationPageIsDirty(k));
     }
 
+    // Clear every on-screen mark (any book). Staged uploads in
+    // ANNOTATION_SAVED are untouched — they already live on the
+    // server and merge at end-class. This runs on every reader
+    // close so one student's marks can never reappear for the next.
     function clearAllAnnotationMarks() {
-      ANNOTATION_STORE = {};
-      ANNOTATION_UNDO_STACK = {};
+      if (typeof window !== 'undefined' && window.LMSAnnotations && document.getElementById('ann-pen-canvas')) {
+        try { window.LMSAnnotations.clearAll(); } catch (e) { /* visual clear is best-effort; storage clear below is the guarantee */ }
+      }
+      const keys = new Set([].concat(annStoredPageKeys(), Object.keys(annMetaLoad())));
+      keys.forEach(k => annDeletePageMarks(k));
+      annMetaSave({});
       ANNOTATION_SAVE_FAILED = false;
-      if (typeof redrawCurrentPageAnnotations === 'function') redrawCurrentPageAnnotations();
       refreshAnnotationSaveButton();
     }
 
     // Drop UNSAVED marks belonging to books other than `bookId`
     // (staged uploads in ANNOTATION_SAVED are kept for their own merge).
     function pruneAnnotationMarksForOtherBooks(bookId) {
-      [ANNOTATION_STORE, ANNOTATION_UNDO_STACK].forEach(map => {
-        Object.keys(map).forEach(k => {
-          const p = parseReaderPageKey(k);
-          if (p && p.bookId !== String(bookId)) delete map[k];
-        });
+      const keys = new Set([].concat(annStoredPageKeys(), Object.keys(annMetaLoad())));
+      keys.forEach(k => {
+        const p = parseReaderPageKey(k);
+        if (p && p.bookId !== String(bookId)) annDeletePageMarks(k);
       });
     }
 
@@ -9009,10 +8746,26 @@ font-family: var(--font-num) !important;
       });
     }
 
+    function annLoadMarksImage(png) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error('Saved markings could not be read.'));
+        img.src = png;
+      });
+    }
+
     // Flatten one page: original image at natural size + the page's
-    // annotation actions replayed over it (the old download's composite
-    // generator, with the sink changed from download to upload).
-    async function buildAnnotatedPageCanvas(book, para, page, actions) {
+    // marks layer cropped from the full-screen editor PNG with the
+    // rectangle recorded when the marks were drawn. Throws when
+    // alignment is unknown — the save flow partitions those pages
+    // out before uploading, so reaching here without a rectangle
+    // is a bug, never a silent misaligned upload.
+    async function buildAnnotatedPageCanvas(book, para, page, pageKey) {
+      const png = annMarksPng(pageKey);
+      const entry = annMetaLoad()[pageKey] || {};
+      const rect = entry.rect;
+      if (!png || !rect) throw new Error('Markings alignment is not known for this page.');
       let baseImg = null;
       let cleanup = null;
       const liveImg = document.getElementById('readerPageImg');
@@ -9027,6 +8780,7 @@ font-family: var(--font-num) !important;
         cleanup = loaded.cleanup;
       }
       try {
+        const marksImg = await annLoadMarksImage(png);
         const exportCanvas = document.createElement('canvas');
         const natW = baseImg.naturalWidth || baseImg.clientWidth || 800;
         const natH = baseImg.naturalHeight || baseImg.clientHeight || 1100;
@@ -9034,9 +8788,25 @@ font-family: var(--font-num) !important;
         exportCanvas.height = natH;
         const ctx = exportCanvas.getContext('2d');
         ctx.drawImage(baseImg, 0, 0, natW, natH);
-        (actions || []).forEach(action => {
-          drawSingleAnnotationAction(ctx, action, natW, natH);
-        });
+        // Crop the page's rectangle out of the full-screen marks
+        // PNG. The PNG is viewport-sized in CSS px, so scale by
+        // png/viewport; clamp to the PNG and shift the destination
+        // by the same proportion when the page was partly
+        // scrolled off screen while marking.
+        const scaleX = (marksImg.naturalWidth || rect.vw) / rect.vw;
+        const scaleY = (marksImg.naturalHeight || rect.vh) / rect.vh;
+        let sx = rect.x * scaleX, sy = rect.y * scaleY;
+        let sw = rect.w * scaleX, sh = rect.h * scaleY;
+        let dx = 0, dy = 0, dw = natW, dh = natH;
+        if (sx < 0) { const cut = -sx; dx += natW * (cut / sw); dw -= natW * (cut / sw); sw -= cut; sx = 0; }
+        if (sy < 0) { const cut = -sy; dy += natH * (cut / sh); dh -= natH * (cut / sh); sh -= cut; sy = 0; }
+        const pngW = marksImg.naturalWidth || rect.vw;
+        const pngH = marksImg.naturalHeight || rect.vh;
+        if (sx + sw > pngW) { const cut = (sx + sw) - pngW; dw -= natW * (cut / sw); sw -= cut; }
+        if (sy + sh > pngH) { const cut = (sy + sh) - pngH; dh -= natH * (cut / sh); sh -= cut; }
+        if (sw > 0 && sh > 0 && dw > 0 && dh > 0) {
+          ctx.drawImage(marksImg, sx, sy, sw, sh, dx, dy, dw, dh);
+        }
         return exportCanvas;
       } finally {
         if (cleanup) cleanup();
@@ -9059,13 +8829,71 @@ font-family: var(--font-num) !important;
       });
     }
 
+    // A marked page may only be composited when its alignment
+    // rectangle is known and the stored PNG still has the aspect
+    // it was drawn at (rotation/resize between marking and saving
+    // would stretch the crop). The current page is exempt from
+    // the aspect check: Save first forces the editor to persist
+    // the on-screen canvas, so its PNG matches what the teacher
+    // sees now.
+    function annPageAlignmentKnown(pageKey) {
+      const entry = annMetaLoad()[pageKey] || {};
+      if (!entry.rect) return false;
+      if (pageKey === ANN_CURRENT_PAGE_KEY) return true;
+      const png = annMarksPng(pageKey);
+      if (!png) return false;
+      return true; // aspect is verified against the decoded PNG in saveAnnotatedPages
+    }
+    async function annPageAspectOk(pageKey) {
+      if (pageKey === ANN_CURRENT_PAGE_KEY) return true;
+      const entry = annMetaLoad()[pageKey] || {};
+      if (!entry.rect) return false;
+      try {
+        const img = await annLoadMarksImage(annMarksPng(pageKey));
+        const pngAspect = (img.naturalWidth || 0) / (img.naturalHeight || 1);
+        const rectAspect = entry.rect.vw / entry.rect.vh;
+        return Math.abs(pngAspect - rectAspect) / rectAspect <= 0.02;
+      } catch (e) { return false; }
+    }
+
     async function saveAnnotatedPages() {
       if (ANNOTATION_SAVE_IN_FLIGHT) return;
       const book = CURRENT_READER_BOOK;
       if (!book) return;
+      // Claim the save immediately: the mark-state sync below is
+      // async, and a second click landing during it must not start
+      // a duplicate upload run.
+      ANNOTATION_SAVE_IN_FLIGHT = true;
+      try {
+        await saveAnnotatedPagesInner(book);
+      } finally {
+        ANNOTATION_SAVE_IN_FLIGHT = false;
+        refreshAnnotationSaveButton();
+      }
+    }
+
+    async function saveAnnotatedPagesInner(book) {
+      // Persist the on-screen canvas first (text/emoji commits
+      // included), then reconcile marked state before deciding.
+      if (typeof window !== 'undefined' && window.LMSAnnotations) window.LMSAnnotations.beforePageChange();
+      if (ANN_SCAN_PROMISE) { try { await ANN_SCAN_PROMISE; } catch (e) { /* scan is best-effort */ } }
+      if (ANN_CURRENT_PAGE_KEY) {
+        // Viewing a marked page and pressing Save is how a page
+        // with unknown alignment becomes saveable: record its
+        // rectangle now, while the teacher sees the marks on it.
+        // An existing rectangle (from draw time) is never
+        // overwritten here — scrolling after drawing must not
+        // shift the composite.
+        const before = annMetaLoad()[ANN_CURRENT_PAGE_KEY] || {};
+        await annSyncPageMarkState(ANN_CURRENT_PAGE_KEY, { recordRect: !before.rect });
+      }
       const pageKeys = annotationMarkedPageKeys(book.id);
       if (pageKeys.length === 0) {
-        lmsNotify('There are no annotations on any page of this book yet.\n\nMark a page with the Annotate tools first, then press Save Pages.');
+        lmsNotify('There are no annotations on any page of this book yet.\n\nMark a page with the pen button first, then press Save Pages.');
+        return;
+      }
+      if (book.is_text_viewer || book.is_interactive) {
+        lmsNotify('Annotated pages cannot be saved for this material — it has no page images to attach markings to.\n\nYour markings stay on screen for teaching; nothing was uploaded.', { type: 'error' });
         return;
       }
       const context = annotationContextSnapshot();
@@ -9079,7 +8907,23 @@ font-family: var(--font-num) !important;
         lmsNotify('Annotated pages cannot be uploaded right now (history module missing). Your markings are still on the pages — please try again.', { type: 'error' });
         return;
       }
-      ANNOTATION_SAVE_IN_FLIGHT = true;
+      // Partition out pages whose alignment is unknown: uploading
+      // them would bake shifted markings into a permanent record.
+      const alignedKeys = [];
+      const unalignedKeys = [];
+      for (const k of pageKeys) {
+        if (annPageAlignmentKnown(k) && await annPageAspectOk(k)) alignedKeys.push(k);
+        else unalignedKeys.push(k);
+      }
+      const unalignedNote = unalignedKeys.length
+        ? '\n\n' + unalignedKeys.length + ' marked page(s) were not saved because their markings position is not known (' +
+          unalignedKeys.map(k => { const p = parseReaderPageKey(k); return 'Para ' + p.para + ' Page ' + p.page; }).join(', ') +
+          '). Open each of those pages, check the markings sit correctly, and press Save Pages there.'
+        : '';
+      if (alignedKeys.length === 0) {
+        lmsNotify('No annotated pages were saved.' + unalignedNote + '\n\nYour markings are still on the pages: nothing was uploaded and nothing was lost.', { type: 'error' });
+        return;
+      }
       let doneCount = 0;
       const failedKeys = [];
       try {
@@ -9088,11 +8932,10 @@ font-family: var(--font-num) !important;
         // result is recorded against its own key, so the outcome is
         // the same as the serial loop, only faster.
         const _annProcessOne = async (pageKey) => {
-          if (!annotationPageIsDirty(pageKey)) { doneCount++; setAnnotationSaveProgress(doneCount, pageKeys.length); return; }
+          if (!annotationPageIsDirty(pageKey)) { doneCount++; setAnnotationSaveProgress(doneCount, alignedKeys.length); return; }
           try {
             const parsed = parseReaderPageKey(pageKey);
-            const actions = ANNOTATION_STORE[pageKey] || [];
-            const canvas = await buildAnnotatedPageCanvas(book, parsed.para, parsed.page, actions);
+            const canvas = await buildAnnotatedPageCanvas(book, parsed.para, parsed.page, pageKey);
             const blob = await annotatedCanvasToBlob(canvas);
             const origPage = (window.LessonHistory && typeof window.LessonHistory.origPageFor === 'function')
               ? window.LessonHistory.origPageFor(book, parsed.para, parsed.page) : null;
@@ -9109,8 +8952,8 @@ font-family: var(--font-num) !important;
               para: parsed.para,
               page: parsed.page,
               origPage: origPage,
-              actionCount: actions.length,
-              fingerprint: annotationFingerprint(actions),
+              actionCount: 1,
+              fingerprint: (annMetaLoad()[pageKey] || {}).fp || annotationFingerprint(annMarksPng(pageKey)),
               context: context
             };
             doneCount++;
@@ -9118,28 +8961,28 @@ font-family: var(--font-num) !important;
             console.warn('[LMS] annotated page save failed:', (err && err.message) || err);
             failedKeys.push(pageKey);
           }
-          setAnnotationSaveProgress(doneCount, pageKeys.length);
+          setAnnotationSaveProgress(doneCount, alignedKeys.length);
         };
         let _annNext = 0;
-        const _annWorkers = Array.from({ length: Math.min(4, pageKeys.length) }, async () => {
-          while (_annNext < pageKeys.length) {
-            const _annKey = pageKeys[_annNext++];
+        const _annWorkers = Array.from({ length: Math.min(4, alignedKeys.length) }, async () => {
+          while (_annNext < alignedKeys.length) {
+            const _annKey = alignedKeys[_annNext++];
             await _annProcessOne(_annKey);
           }
         });
         await Promise.all(_annWorkers);
       } finally {
-        ANNOTATION_SAVE_IN_FLIGHT = false;
         ANNOTATION_SAVE_FAILED = failedKeys.length > 0;
-        refreshAnnotationSaveButton();
       }
       if (failedKeys.length === 0) {
-        const n = pageKeys.length;
-        lmsNotify('✅ ' + n + ' annotated page' + (n === 1 ? '' : 's') + ' saved.\n\nThey will attach to the student\'s lesson record when you save the lesson at the end of the class.');
+        const n = alignedKeys.length;
+        lmsNotify('✅ ' + n + ' annotated page' + (n === 1 ? '' : 's') + ' saved.\n\nThey will attach to the student\'s lesson record when you save the lesson at the end of the class.' + unalignedNote,
+          unalignedKeys.length ? { type: 'error' } : undefined);
       } else {
-        lmsNotify('⚠️ ' + doneCount + ' of ' + pageKeys.length + ' annotated pages saved.\n\n' + failedKeys.length + ' page(s) could not be uploaded — their markings are still on the pages. Check your connection and press Retry Save; only the remaining pages will be uploaded.', { type: 'error' });
+        lmsNotify('⚠️ ' + doneCount + ' of ' + alignedKeys.length + ' annotated pages saved.\n\n' + failedKeys.length + ' page(s) could not be uploaded — their markings are still on the pages. Check your connection and press Retry Save; only the remaining pages will be uploaded.' + unalignedNote, { type: 'error' });
       }
     }
+
 
     // Keyboard & Wheel controls for teacher reader
     window.addEventListener('keydown', function(e) {
@@ -9186,38 +9029,17 @@ font-family: var(--font-num) !important;
           closeDigitalBookReader();
         } else if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z')) {
           e.preventDefault();
-          if (e.shiftKey) redoAnnotation();
-          else undoAnnotation();
+          if (window.LMSAnnotations) { if (e.shiftKey) window.LMSAnnotations.redo(); else window.LMSAnnotations.undo(); }
+          if (typeof annScheduleSync === 'function') annScheduleSync();
         } else if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) {
           e.preventDefault();
-          redoAnnotation();
+          if (window.LMSAnnotations) window.LMSAnnotations.redo();
+          if (typeof annScheduleSync === 'function') annScheduleSync();
         } else if (e.key === 'w' || e.key === 'W') {
+          // Same key that toggled the old whiteboard: now toggles
+          // the annotation editor (the pen button does the same).
           e.preventDefault();
-          toggleReaderWhiteboard();
-        } else if (e.key === 'p' || e.key === 'P') {
-          e.preventDefault();
-          selectAnnotationTool('pen');
-        } else if (e.key === 'h' || e.key === 'H') {
-          e.preventDefault();
-          selectAnnotationTool('highlighter');
-        } else if (e.key === 'e' || e.key === 'E') {
-          e.preventDefault();
-          selectAnnotationTool('eraser');
-        } else if (e.key === 'l' || e.key === 'L') {
-          e.preventDefault();
-          selectAnnotationTool('line');
-        } else if (e.key === 'a' || e.key === 'A') {
-          e.preventDefault();
-          selectAnnotationTool('arrow');
-        } else if (e.key === 'r' || e.key === 'R') {
-          e.preventDefault();
-          selectAnnotationTool('rect');
-        } else if (e.key === 'c' || e.key === 'C') {
-          e.preventDefault();
-          selectAnnotationTool('circle');
-        } else if (e.key === 't' || e.key === 'T') {
-          e.preventDefault();
-          selectAnnotationTool('text');
+          if (window.LMSAnnotations) window.LMSAnnotations.toggle();
         }
       }
     });

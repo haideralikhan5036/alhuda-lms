@@ -1,18 +1,27 @@
-// Annotated Lesson Pages — Phase C: Teacher annotation Save flow.
-// The reader's old "Save Page" download is GONE (no downloadAnnotatedPage,
-// no anchor download). "Save Pages" now flattens every marked page of the
-// current book (original + markings at natural size), uploads each via
+// Annotated Lesson Pages — Teacher annotation Save flow.
+// 2026-12-28: the marking tools were replaced with the owner-supplied
+// LMS Annotations package (js/annotations.js, exact code). Marks now
+// live as a full-screen PNG per page in localStorage
+// ("ann-editor-<pageKey>") with glue meta (marked state, fingerprint,
+// alignment rectangle) in teacher.html. The SAVE backend is unchanged:
+// "Save Pages" flattens every marked page of the current book
+// (original + markings at natural size), uploads each via
 // LessonHistory.uploadLessonImageOrThrow (WebP q0.85, PNG-capability
-// fallback) and stages the keys in ANNOTATION_SAVED with a student/class
-// context snapshot — the end-class save (Phase D) does the attaching.
-// Pins: 1-page and 3-page saves with correct para/page/orig_page; no
-// duplicate uploads on repeated clicks or click-spam; re-marking
-// supersedes (even a same-count change); a failed upload stays dirty and
-// only it retries; NO context => no upload, marks kept, plain message;
-// claim/clear rules (close asks before discarding unsaved marks, staged
-// pages survive close, a second session starts clean, other books'
-// unsaved marks are pruned on book open).
-// Everything executes the REAL teacher.html functions in a vm harness.
+// fallback) and stages the keys in ANNOTATION_SAVED with a
+// student/class context snapshot — the end-class save does the
+// attaching. Pins: 1-page and 3-page saves with correct
+// para/page/orig_page; no duplicate uploads on repeated clicks or
+// click-spam; re-marking supersedes (even a same-length change); a
+// failed upload stays dirty and only it retries; NO context => no
+// upload, marks kept, plain message; claim/clear rules (close asks
+// before discarding unsaved marks, staged pages survive close, a
+// second session starts clean, other books' unsaved marks are pruned
+// on book open); a marked page whose alignment rectangle is unknown
+// is NEVER uploaded misaligned — it is skipped, named, and becomes
+// saveable when opened; a blank editor PNG is not a marked page;
+// text/interactive material refuses honestly.
+// Everything executes the REAL teacher.html glue functions in a vm
+// harness (the package itself is stubbed at its public API).
 // Run from the repo root:  node test/annotated-pages-teacher-save.test.mjs
 import fs from 'node:fs';
 import path from 'node:path';
@@ -46,6 +55,11 @@ function extractLet(src, name) {
   if (!m) throw new Error('let not found: ' + name);
   return m[0];
 }
+function extractConst(src, name) {
+  const m = src.match(new RegExp(`const ${name} = [^;]+;`));
+  if (!m) throw new Error('const not found: ' + name);
+  return m[0];
+}
 
 // The REAL shared module (origPageFor is exercised for real).
 function loadLessonHistory() {
@@ -68,24 +82,46 @@ const QURAN = {
   ]
 };
 const OTHER_BOOK = { id: 'qaida-flat', title: 'Qaida Book', category: 'qaida', total_pages: 33 };
-const pen = (x) => ({ id: 'a' + x, type: 'pen', color: '#dc2626', strokeWidth: 4, points: [{ x: 0.1 + x / 100, y: 0.2 }, { x: 0.5, y: 0.6 }] });
+// A marks PNG as the package stores it: full-screen (1280x800 here).
+// The seed text distinguishes one marking from another; 'BLANK' is
+// the transparent PNG the editor saves for a merely-visited page.
+const marksPng = (seed) => 'data:image/png;base64,MARKS_' + seed;
+const BLANK_PNG = 'data:image/png;base64,BLANK';
+const RECT = { x: 340, y: 40, w: 600, h: 700, vw: 1280, vh: 800 };
 
 // ---------------------------------------------------------------------------
-// vm harness with a mock DOM
+// vm harness with a mock DOM + localStorage
 // ---------------------------------------------------------------------------
 function makeHarness() {
   const notifies = [];
   const uploads = [];
   const fetches = [];
+  const editorCalls = [];
   let uploadImpl = async (file) => 'scoped-teacher-T1/' + Date.now() + '_' + file.name;
   let confirmAnswer = true;
   const confirmCalls = [];
 
+  const store = new Map();
+  const localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(String(k), String(v)); },
+    removeItem: (k) => { store.delete(k); },
+    key: (i) => Array.from(store.keys())[i] ?? null,
+    get length() { return store.size; }
+  };
+
   const ctxCalls = [];
+  let lastDrawnSrc = '';
   const ctxStub = {
     save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() { ctxCalls.push('stroke'); },
     fill() {}, strokeRect() {}, ellipse() {}, fillText() {}, clearRect() {}, setTransform() {},
-    resetTransform() {}, scale() {}, drawImage() { ctxCalls.push('drawImage'); }
+    resetTransform() {}, scale() {},
+    drawImage(img, ...rest) { ctxCalls.push({ drawImage: rest, src: img && img.src }); lastDrawnSrc = (img && img.src) || ''; },
+    getImageData() {
+      const data = new Uint8ClampedArray(48 * 48 * 4);
+      if (!String(lastDrawnSrc).includes('BLANK')) data[3] = 255; // one opaque pixel = marked
+      return { data };
+    }
   };
   const fakeCanvas = () => ({
     width: 0, height: 0, style: {},
@@ -112,9 +148,11 @@ function makeHarness() {
     modalTeacherAdvanceClass: el({ hidden: true }),
     advStudentSelect: el(),
     btnSaveAnnotatedPages: el(),
-    readerPageImg: el({ props: { naturalWidth: 1200, naturalHeight: 1700, clientWidth: 600, clientHeight: 850 } }),
+    readerPageImg: el({ props: {
+      naturalWidth: 1200, naturalHeight: 1700, clientWidth: 600, clientHeight: 850,
+      getBoundingClientRect: () => ({ left: RECT.x, top: RECT.y, width: RECT.w, height: RECT.h })
+    } }),
     readerImageStage: el(),
-    readerAnnotationCanvas: el({ props: { width: 600, height: 850, style: { width: '600px', height: '850px' }, getContext: () => ctxStub } }),
     modalDigitalBookReader: el()
   };
   els.btnSaveAnnotatedPages.querySelector = () => spanStub;
@@ -122,17 +160,26 @@ function makeHarness() {
   const documentMock = {
     fullscreenElement: null,
     getElementById: (id) => els[id] || null,
-    createElement: (tag) => (tag === 'canvas' ? fakeCanvas() : el())
+    createElement: (tag) => (tag === 'canvas' ? fakeCanvas() : el()),
+    addEventListener: () => {}
   };
   class FakeImage {
     constructor() { this.naturalWidth = 1200; this.naturalHeight = 1700; this.clientWidth = 600; this.clientHeight = 850; }
-    set src(v) { this._src = v; if (this.onload) queueMicrotask(() => this.onload()); }
+    set src(v) {
+      this._src = v;
+      if (typeof v === 'string' && v.indexOf('data:image/png') === 0) {
+        this.naturalWidth = 1280; this.naturalHeight = 800; // full-screen marks PNG
+      }
+      if (this.onload) queueMicrotask(() => this.onload());
+    }
     get src() { return this._src; }
   }
   let objectUrlSeq = 0;
   const sandbox = {
-    console, setTimeout, queueMicrotask, JSON, Math, Date, Promise, File, Blob, FormData,
+    console, setTimeout, clearTimeout, queueMicrotask, JSON, Math, Date, Promise, File, Blob, FormData, Set,
     document: documentMock,
+    localStorage,
+    innerWidth: 1280, innerHeight: 800,
     Image: FakeImage,
     URL: { createObjectURL: () => 'blob:fake-' + (++objectUrlSeq), revokeObjectURL: () => {} },
     fetch: async (url, opts) => { fetches.push({ url, opts }); return { ok: true, blob: async () => new Blob(['img'], { type: 'image/webp' }) }; },
@@ -151,28 +198,48 @@ function makeHarness() {
   const LHstub = Object.create(LH);
   LHstub.uploadLessonImageOrThrow = async (file) => { uploads.push(file); return uploadImpl(file); };
   sandbox.window.LessonHistory = LHstub;
+  // The package, stubbed at its public API only.
+  sandbox.window.LMSAnnotations = {
+    init: (opts) => editorCalls.push(['init', opts && opts.emojiDataUrl]),
+    toggle: () => editorCalls.push(['toggle']),
+    open: () => editorCalls.push(['open']),
+    close: () => editorCalls.push(['close']),
+    isOpen: () => false,
+    beforePageChange: () => editorCalls.push(['beforePageChange']),
+    afterPageChange: () => editorCalls.push(['afterPageChange']),
+    clearAll: () => editorCalls.push(['clearAll']),
+    undo: () => editorCalls.push(['undo']),
+    redo: () => editorCalls.push(['redo'])
+  };
 
   const FN = [
-    'getReaderPageKey', 'drawSingleAnnotationAction', 'redrawCurrentPageAnnotations',
-    'parseReaderPageKey', 'annotationFingerprint', 'annotationContextSnapshot',
-    'annotationMarkedPageKeys', 'annotationPageIsDirty', 'annotationDirtyPageKeys',
-    'clearAllAnnotationMarks', 'pruneAnnotationMarksForOtherBooks',
+    'getReaderPageKey', 'parseReaderPageKey', 'annotationFingerprint',
+    'annMetaLoad', 'annMetaSave', 'annMarksPng', 'annStoredPageKeys', 'annDeletePageMarks',
+    'annPngIsBlank', 'annCurrentPageRect', 'annSyncPageMarkState', 'annScanBookMarks',
+    'annEditorIsOpen', 'annScheduleSync', 'annEnsureEditor', 'annSetChromeVisible',
+    'annReaderOpened', 'annReaderClosed', 'annSyncReaderPageKey',
+    'annotationContextSnapshot', 'annotationMarkedPageKeys', 'annotationPageIsDirty',
+    'annotationDirtyPageKeys', 'clearAllAnnotationMarks', 'pruneAnnotationMarksForOtherBooks',
     'refreshAnnotationSaveButton', 'setAnnotationSaveProgress',
-    'loadReaderPageImageElement', 'buildAnnotatedPageCanvas', 'annotatedCanvasToBlob',
-    'saveAnnotatedPages', 'closeDigitalBookReader', 'performCloseDigitalBookReader'
+    'loadReaderPageImageElement', 'annLoadMarksImage', 'buildAnnotatedPageCanvas',
+    'annotatedCanvasToBlob', 'annPageAlignmentKnown', 'annPageAspectOk',
+    'saveAnnotatedPages', 'saveAnnotatedPagesInner', 'closeDigitalBookReader', 'performCloseDigitalBookReader'
   ];
   const code = [
     extractLet(TEACHER, 'CURRENT_READER_BOOK'), extractLet(TEACHER, 'CURRENT_READER_PAGE'),
     extractLet(TEACHER, 'CURRENT_READER_PARA'), extractLet(TEACHER, 'TODAY_CLASSES'),
-    extractLet(TEACHER, 'ANNOTATION_STORE'), extractLet(TEACHER, 'ANNOTATION_UNDO_STACK'),
     extractLet(TEACHER, 'ANNOTATION_SAVED'), extractLet(TEACHER, 'ANNOTATION_SAVE_IN_FLIGHT'),
     extractLet(TEACHER, 'ANNOTATION_SAVE_FAILED'), extractLet(TEACHER, 'ANNOTATION_STAGING_SEQ'),
+    extractLet(TEACHER, 'ANN_EDITOR_READY'), extractLet(TEACHER, 'ANN_CURRENT_PAGE_KEY'),
+    extractLet(TEACHER, 'ANN_SCAN_PROMISE'), extractLet(TEACHER, 'ANN_BLANK_CACHE'),
+    extractLet(TEACHER, 'ANN_SYNC_TIMERS'),
+    extractConst(TEACHER, 'ANN_META_KEY'), extractConst(TEACHER, 'ANN_MARKS_PREFIX'),
     ...FN.map(n => extractFunction(TEACHER, n))
   ].join('\n');
-  vm.runInContext(code + '\nthis.__api = { saveAnnotatedPages, closeDigitalBookReader, annotationContextSnapshot, annotationMarkedPageKeys, annotationDirtyPageKeys, annotationPageIsDirty, buildAnnotatedPageCanvas, pruneAnnotationMarksForOtherBooks, parseReaderPageKey };', sandbox);
+  vm.runInContext(code + '\nthis.__api = { saveAnnotatedPages, closeDigitalBookReader, annotationContextSnapshot, annotationMarkedPageKeys, annotationDirtyPageKeys, annotationPageIsDirty, buildAnnotatedPageCanvas, pruneAnnotationMarksForOtherBooks, parseReaderPageKey, annSyncPageMarkState, annScanBookMarks, annReaderOpened, annSyncReaderPageKey, annMetaLoad };', sandbox);
 
   return {
-    sandbox, els, spanStub, notifies, uploads, fetches, confirmCalls, ctxCalls,
+    sandbox, els, spanStub, notifies, uploads, fetches, confirmCalls, ctxCalls, editorCalls, store,
     api: sandbox.__api,
     setUploadImpl: (fn) => { uploadImpl = fn; },
     setConfirmAnswer: (v) => { confirmAnswer = v; },
@@ -186,22 +253,42 @@ function openAttendanceCtx(h, sched = 'SCH-1', stu = 'STU-1') {
   h.els.modalTeacherAttendance.classList.remove('hidden');
 }
 function setupReader(h, para = 2, page = 5) {
-  h.run(`CURRENT_READER_BOOK = ${JSON.stringify(QURAN)}; CURRENT_READER_PARA = ${para}; CURRENT_READER_PAGE = ${page};`);
+  h.run(`CURRENT_READER_BOOK = ${JSON.stringify(QURAN)}; CURRENT_READER_PARA = ${para}; CURRENT_READER_PAGE = ${page}; ANN_CURRENT_PAGE_KEY = ${JSON.stringify(key(para, page))};`);
 }
+// Seed one marked page exactly as the package + glue leave it: marks
+// PNG in localStorage, alignment rectangle in glue meta, then let the
+// REAL sync code derive marked state + fingerprint.
+async function seedMarks(h, pageKey, seed, opts = {}) {
+  h.store.set('ann-editor-' + pageKey, opts.blank ? BLANK_PNG : marksPng(seed));
+  if (opts.rect !== false) {
+    const meta = JSON.parse(h.store.get('lms-teacher-ann-meta-v1') || '{}');
+    meta[pageKey] = Object.assign({}, meta[pageKey], { rect: RECT });
+    h.store.set('lms-teacher-ann-meta-v1', JSON.stringify(meta));
+  }
+  await h.api.annSyncPageMarkState(pageKey, {});
+}
+const marksOf = (h, pageKey) => h.store.get('ann-editor-' + pageKey);
 
 // ===========================================================================
-// A) Structure — download is gone, Save Pages is wired
+// A) Structure — download is gone, Save Pages is wired, old engine gone
 // ===========================================================================
 {
   check('structure: Save Pages button wired to saveAnnotatedPages()',
     TEACHER.includes('id="btnSaveAnnotatedPages" onclick="saveAnnotatedPages()"') && TEACHER.includes('Save Pages'));
   check('structure: downloadAnnotatedPage fully removed', !TEACHER.includes('downloadAnnotatedPage'));
-  // The annotation engine must contain no download sink at all. (An
-  // unrelated toDataURL exists elsewhere in teacher.html — the salary
-  // voucher's html2canvas -> jsPDF export — and is out of scope.)
-  const engineBlock = TEACHER.slice(TEACHER.indexOf('WHITEBOARD & PAGE ANNOTATION ENGINE'), TEACHER.indexOf('Keyboard & Wheel controls'));
-  check('structure: no download sink inside the annotation engine',
-    !/\.download\s*=/.test(TEACHER) && !engineBlock.includes('toDataURL') && !engineBlock.includes('.download'));
+  // The glue must contain no download sink at all. (An unrelated
+  // toDataURL exists elsewhere in teacher.html — the salary voucher's
+  // html2canvas -> jsPDF export — and is out of scope.)
+  const glueBlock = TEACHER.slice(TEACHER.indexOf('ANNOTATION EDITOR (2026-12-28 replacement)'), TEACHER.indexOf('Keyboard & Wheel controls'));
+  check('structure: no download sink inside the annotation glue',
+    !/\.download\s*=/.test(TEACHER) && !glueBlock.includes('toDataURL') && !glueBlock.includes('.download'));
+  check('structure: old editor engine fully removed',
+    !TEACHER.includes('ANNOTATION_STORE') && !TEACHER.includes('readerAnnotationToolbar') &&
+    !TEACHER.includes('readerAnnotationCanvas') && !TEACHER.includes('toggleReaderWhiteboard'));
+  check('structure: package files loaded, emoji catalogue wired',
+    TEACHER.includes('<script src="js/annotations.js"></script>') &&
+    TEACHER.includes('<link rel="stylesheet" href="css/annotations.css">') &&
+    TEACHER.includes("emojiDataUrl: 'emoji-data.json'"));
 }
 
 // ===========================================================================
@@ -211,7 +298,7 @@ function setupReader(h, para = 2, page = 5) {
   const h = makeHarness();
   setupReader(h, 2, 5);
   openAttendanceCtx(h);
-  h.run(`ANNOTATION_STORE[${JSON.stringify(key(2, 5))}] = [${JSON.stringify(pen(1))}, ${JSON.stringify(pen(2))}];`);
+  await seedMarks(h, key(2, 5), 'one');
   await h.api.saveAnnotatedPages();
   const saved = h.run(`ANNOTATION_SAVED[${JSON.stringify(key(2, 5))}]`);
   check('save-1: exactly one upload', h.uploads.length === 1, 'uploads=' + h.uploads.length);
@@ -224,7 +311,8 @@ function setupReader(h, para = 2, page = 5) {
   const okMsg = h.notifies.find(n => n.type !== 'error');
   check('save-1: success copy is honest (attaches when the lesson is saved, not now)',
     !!okMsg && okMsg.msg.includes('will attach') && okMsg.msg.includes('when you save the lesson'), okMsg && okMsg.msg);
-  check('save-1: page no longer dirty', h.run(`ANNOTATION_STORE[${JSON.stringify(key(2, 5))}]`) !== undefined && !h.api.annotationPageIsDirty(key(2, 5)));
+  check('save-1: page no longer dirty, marks kept on the page',
+    !!marksOf(h, key(2, 5)) && !h.api.annotationPageIsDirty(key(2, 5)));
 
   // D) repeated click with no changes uploads nothing again
   await h.api.saveAnnotatedPages();
@@ -238,9 +326,9 @@ function setupReader(h, para = 2, page = 5) {
   const h = makeHarness();
   setupReader(h, 2, 5);
   openAttendanceCtx(h);
-  h.run(`ANNOTATION_STORE[${JSON.stringify(key(3, 1))}] = [${JSON.stringify(pen(3))}];`);
-  h.run(`ANNOTATION_STORE[${JSON.stringify(key(2, 6))}] = [${JSON.stringify(pen(4))}];`);
-  h.run(`ANNOTATION_STORE[${JSON.stringify(key(2, 5))}] = [${JSON.stringify(pen(5))}];`);
+  await seedMarks(h, key(3, 1), 'three');
+  await seedMarks(h, key(2, 6), 'four');
+  await seedMarks(h, key(2, 5), 'five');
   await h.api.saveAnnotatedPages();
   check('save-3: three uploads', h.uploads.length === 3, 'uploads=' + h.uploads.length);
   check('save-3: uploads ordered by (para, page)',
@@ -254,9 +342,9 @@ function setupReader(h, para = 2, page = 5) {
     'fetches=' + h.fetches.length);
   check('save-3: all pages clean after save', h.api.annotationDirtyPageKeys().length === 0);
 
-  // E) re-mark: same action COUNT, different marks -> dirty again, supersedes
-  h.run(`ANNOTATION_STORE[${JSON.stringify(key(2, 6))}] = [${JSON.stringify(pen(9))}];`);
-  check('remark: same-count change is dirty (fingerprint, not count)', h.api.annotationPageIsDirty(key(2, 6)) === true);
+  // E) re-mark: same-length PNG, different marks -> dirty again, supersedes
+  await seedMarks(h, key(2, 6), 'nine'); // same seed length as 'four'
+  check('remark: same-length change is dirty (fingerprint, not size)', h.api.annotationPageIsDirty(key(2, 6)) === true);
   const oldKey = h.run(`ANNOTATION_SAVED[${JSON.stringify(key(2, 6))}].key`);
   await h.api.saveAnnotatedPages();
   const newKey = h.run(`ANNOTATION_SAVED[${JSON.stringify(key(2, 6))}].key`);
@@ -271,9 +359,9 @@ function setupReader(h, para = 2, page = 5) {
   const h = makeHarness();
   setupReader(h, 2, 5);
   openAttendanceCtx(h);
-  h.run(`ANNOTATION_STORE[${JSON.stringify(key(2, 5))}] = [${JSON.stringify(pen(1))}];`);
-  h.run(`ANNOTATION_STORE[${JSON.stringify(key(2, 6))}] = [${JSON.stringify(pen(2))}];`);
-  h.run(`ANNOTATION_STORE[${JSON.stringify(key(2, 7))}] = [${JSON.stringify(pen(3))}];`);
+  await seedMarks(h, key(2, 5), 'one');
+  await seedMarks(h, key(2, 6), 'two');
+  await seedMarks(h, key(2, 7), 'three');
   let failPage26 = true;
   h.setUploadImpl(async (file) => {
     if (failPage26 && file.name.includes('page26')) throw new Error('network down');
@@ -300,14 +388,14 @@ function setupReader(h, para = 2, page = 5) {
 {
   const h = makeHarness();
   setupReader(h, 2, 5);
-  h.run(`ANNOTATION_STORE[${JSON.stringify(key(2, 5))}] = [${JSON.stringify(pen(1))}];`);
+  await seedMarks(h, key(2, 5), 'one');
   await h.api.saveAnnotatedPages();
   const errMsg = h.notifies.find(n => n.type === 'error');
   check('no-context: nothing uploaded', h.uploads.length === 0);
   check('no-context: plain staff message, marks kept',
     !!errMsg && errMsg.msg.includes('can only be saved from a student') && errMsg.msg.includes('nothing was lost'),
     errMsg && errMsg.msg);
-  check('no-context: markings untouched in the store', (h.run(`ANNOTATION_STORE[${JSON.stringify(key(2, 5))}]`) || []).length === 1);
+  check('no-context: markings untouched in storage', marksOf(h, key(2, 5)) === marksPng('one'));
 
   // Two Running classes: inference is NOT safe -> still refused.
   h.run(`TODAY_CLASSES = [
@@ -335,21 +423,19 @@ function setupReader(h, para = 2, page = 5) {
 {
   const h = makeHarness();
   setupReader(h, 2, 5);
-  h.run(`ANNOTATION_STORE[${JSON.stringify(key(2, 5))}] = [${JSON.stringify(pen(1))}];`);
+  await seedMarks(h, key(2, 5), 'one');
 
   // Dirty marks + teacher says "Stay & Save": reader stays open, marks stay.
   h.setConfirmAnswer(false);
-  h.api.closeDigitalBookReader();
-  await new Promise(r => setTimeout(r, 10));
+  await h.api.closeDigitalBookReader();
   check('close-dirty: discard was ASKED (not silent)', h.confirmCalls.length === 1);
   check('close-dirty: staying keeps reader open and marks intact',
-    !h.els.modalDigitalBookReader.classList.contains('hidden') && (h.run(`ANNOTATION_STORE[${JSON.stringify(key(2, 5))}]`) || []).length === 1);
+    !h.els.modalDigitalBookReader.classList.contains('hidden') && marksOf(h, key(2, 5)) === marksPng('one'));
 
   // Teacher discards: marks cleared, reader closes.
   h.setConfirmAnswer(true);
-  h.api.closeDigitalBookReader();
-  await new Promise(r => setTimeout(r, 10));
-  check('close-discard: marks cleared on discard', h.run(`Object.keys(ANNOTATION_STORE).length`) === 0);
+  await h.api.closeDigitalBookReader();
+  check('close-discard: marks cleared on discard', !marksOf(h, key(2, 5)) && h.api.annotationMarkedPageKeys('holy-quran-16-line').length === 0);
   check('close-discard: reader closed', h.els.modalDigitalBookReader.classList.contains('hidden'));
 
   // A second student opens the same book/page: completely clean.
@@ -362,51 +448,105 @@ function setupReader(h, para = 2, page = 5) {
   const h = makeHarness();
   setupReader(h, 2, 5);
   openAttendanceCtx(h);
-  h.run(`ANNOTATION_STORE[${JSON.stringify(key(2, 5))}] = [${JSON.stringify(pen(1))}];`);
+  await seedMarks(h, key(2, 5), 'one');
   await h.api.saveAnnotatedPages();
-  h.api.closeDigitalBookReader();
-  await new Promise(r => setTimeout(r, 10));
+  await h.api.closeDigitalBookReader();
   check('close-saved: no discard prompt for saved pages', h.confirmCalls.length === 0);
   check('close-saved: staged entry survives for the end-class merge', !!h.run(`ANNOTATION_SAVED[${JSON.stringify(key(2, 5))}]`));
-  check('close-saved: on-screen marks cleared for the next session', h.run(`Object.keys(ANNOTATION_STORE).length`) === 0);
+  check('close-saved: on-screen marks cleared for the next session', !marksOf(h, key(2, 5)));
 }
 {
   // Book change: other books' unsaved marks pruned, staged entries kept.
   const h = makeHarness();
   setupReader(h, 2, 5);
-  h.run(`ANNOTATION_STORE[${JSON.stringify(key(2, 5))}] = [${JSON.stringify(pen(1))}];`);
-  h.run(`ANNOTATION_STORE[${JSON.stringify(key(1, 3, 'qaida-flat'))}] = [${JSON.stringify(pen(2))}];`);
+  await seedMarks(h, key(2, 5), 'one');
+  await seedMarks(h, key(1, 3, 'qaida-flat'), 'two');
   h.run(`ANNOTATION_SAVED[${JSON.stringify(key(1, 3, 'qaida-flat'))}] = { key: 'scoped-teacher-T1/x.webp', bookId: 'qaida-flat', para: 1, page: 3, origPage: null, actionCount: 1, fingerprint: 'x', context: { scheduleId: 'SCH-9', studentId: 'STU-9', source: 'attendance' } };`);
   h.api.pruneAnnotationMarksForOtherBooks('holy-quran-16-line');
-  check('prune: other book unsaved marks dropped on book open', h.run(`ANNOTATION_STORE[${JSON.stringify(key(1, 3, 'qaida-flat'))}]`) === undefined);
-  check('prune: current book marks kept', (h.run(`ANNOTATION_STORE[${JSON.stringify(key(2, 5))}]`) || []).length === 1);
+  check('prune: other book unsaved marks dropped on book open', !marksOf(h, key(1, 3, 'qaida-flat')));
+  check('prune: current book marks kept', marksOf(h, key(2, 5)) === marksPng('one'));
   check('prune: other book STAGED entry kept for its own merge', !!h.run(`ANNOTATION_SAVED[${JSON.stringify(key(1, 3, 'qaida-flat'))}]`));
 }
 
 // ===========================================================================
-// L/M) Composite + click-spam guard
+// L/M) Composite crop + click-spam guard
 // ===========================================================================
 {
   const h = makeHarness();
   setupReader(h, 2, 5);
-  h.run(`ANNOTATION_STORE[${JSON.stringify(key(2, 5))}] = [${JSON.stringify(pen(1))}];`);
-  const canvas = await h.api.buildAnnotatedPageCanvas(QURAN, 2, 5, [pen(1)]);
+  await seedMarks(h, key(2, 5), 'one');
+  const canvas = await h.api.buildAnnotatedPageCanvas(QURAN, 2, 5, key(2, 5));
   check('composite: natural size of the page image', canvas.width === 1200 && canvas.height === 1700, canvas.width + 'x' + canvas.height);
-  check('composite: base image drawn, then actions replayed', h.ctxCalls.filter(c => c === 'drawImage').length === 1 && h.ctxCalls.includes('stroke'));
+  const draws = h.ctxCalls.filter(c => c && c.drawImage);
+  const crop = draws.length > 1 ? draws[draws.length - 1].drawImage : [];
+  const base = draws.length > 1 ? draws[draws.length - 2].drawImage : [];
+  check('composite: base image drawn, then marks cropped to the recorded page rect',
+    base[0] === 0 && base[1] === 0 && base[2] === 1200 && base[3] === 1700 &&
+    crop[0] === RECT.x && crop[1] === RECT.y && crop[2] === RECT.w && crop[3] === RECT.h &&
+    crop[4] === 0 && crop[5] === 0 && crop[6] === 1200 && crop[7] === 1700,
+    JSON.stringify({ base, crop }));
 }
 {
   const h = makeHarness();
   setupReader(h, 2, 5);
   openAttendanceCtx(h);
-  h.run(`ANNOTATION_STORE[${JSON.stringify(key(2, 5))}] = [${JSON.stringify(pen(1))}];`);
+  await seedMarks(h, key(2, 5), 'one');
   let release;
   h.setUploadImpl(() => new Promise(res => { release = () => res('scoped-teacher-T1/slow.webp'); }));
   const p1 = h.api.saveAnnotatedPages();
   const p2 = h.api.saveAnnotatedPages(); // spam click while in flight
-  await new Promise(r => setTimeout(r, 20)); // let the first save reach the uploader
+  await new Promise(r => setTimeout(r, 30)); // let the first save reach the uploader
   release();
   await Promise.all([p1, p2]);
   check('spam: concurrent Save clicks upload once', h.uploads.length === 1, 'uploads=' + h.uploads.length);
+}
+
+// ===========================================================================
+// N) Alignment honesty — unknown rectangle is skipped, named, recoverable
+// ===========================================================================
+{
+  const h = makeHarness();
+  setupReader(h, 2, 5);
+  openAttendanceCtx(h);
+  await seedMarks(h, key(2, 5), 'one');                    // aligned, current
+  await seedMarks(h, key(2, 6), 'two', { rect: false });   // marked, alignment unknown
+  await h.api.saveAnnotatedPages();
+  check('unaligned: only the aligned page uploads', h.uploads.length === 1, 'uploads=' + h.uploads.length);
+  const note = h.notifies.map(n => n.msg).join('\n');
+  check('unaligned: skipped page is named with the remedy',
+    note.includes('Para 2 Page 6') && note.includes('press Save Pages there'), note);
+  check('unaligned: skipped page stays dirty with marks kept',
+    h.api.annotationPageIsDirty(key(2, 6)) === true && marksOf(h, key(2, 6)) === marksPng('two'));
+
+  // Teacher opens that page and presses Save Pages there: the
+  // rectangle is recorded while viewing, and the page saves.
+  h.run(`CURRENT_READER_PARA = 2; CURRENT_READER_PAGE = 6; ANN_CURRENT_PAGE_KEY = ${JSON.stringify(key(2, 6))};`);
+  await h.api.saveAnnotatedPages();
+  check('unaligned: opening the page and saving there uploads it', h.uploads.length === 2, 'uploads=' + h.uploads.length);
+  check('unaligned: page clean after the remedy save', h.api.annotationDirtyPageKeys().length === 0);
+}
+{
+  // A blank editor PNG (page merely visited) is not a marked page.
+  const h = makeHarness();
+  setupReader(h, 2, 5);
+  openAttendanceCtx(h);
+  await seedMarks(h, key(2, 5), 'x', { blank: true });
+  await h.api.saveAnnotatedPages();
+  check('blank: blank marks PNG uploads nothing', h.uploads.length === 0);
+  check('blank: honest no-annotations message',
+    h.notifies.some(n => n.msg.includes('no annotations on any page')), JSON.stringify(h.notifies));
+}
+{
+  // Text/interactive material has no page images to attach to.
+  const h = makeHarness();
+  setupReader(h, 2, 5);
+  openAttendanceCtx(h);
+  await seedMarks(h, key(2, 5), 'one');
+  h.run(`CURRENT_READER_BOOK = Object.assign({}, CURRENT_READER_BOOK, { is_text_viewer: true });`);
+  await h.api.saveAnnotatedPages();
+  check('text-book: nothing uploaded', h.uploads.length === 0);
+  check('text-book: honest refusal, marks kept',
+    h.notifies.some(n => n.type === 'error' && n.msg.includes('no page images')) && marksOf(h, key(2, 5)) === marksPng('one'));
 }
 
 const failed = results.filter(r => !r.pass);
