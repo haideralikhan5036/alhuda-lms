@@ -77,6 +77,12 @@ check('wiring: save pipeline still uploads via the throwing uploader and stages'
   TEACHER.includes('uploadLessonImageOrThrow') && TEACHER.includes('ANNOTATION_SAVED[pageKey] = {'));
 check('wiring: pen chrome is reader-only',
   TEACHER.includes('annSetChromeVisible(true)') && TEACHER.includes('annSetChromeVisible(false)'));
+check('wiring: fullscreen covers the whole page so body-level editor chrome stays visible',
+  TEACHER.includes('document.documentElement.requestFullscreen()') &&
+  !TEACHER.includes("getElementById('readerModalContainer');\n      if (!container) return;"));
+check('wiring: reader modal parked inside body > main for the magnifier clone',
+  TEACHER.includes("document.querySelector('body > main')") &&
+  TEACHER.includes('main.appendChild(modal)'));
 
 // ---- Old editor fully removed ----
 for (const dead of ['readerAnnotationToolbar', 'readerAnnotationCanvas', 'btnToggleWhiteboard',

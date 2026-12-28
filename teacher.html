@@ -8205,10 +8205,14 @@ font-family: var(--font-num) !important;
     }
 
     function toggleReaderFullscreen() {
-      const container = document.getElementById('readerModalContainer');
-      if (!container) return;
+      // Fullscreen the whole page, not just the reader container:
+      // the annotations editor chrome (pen button, toolbar, marks
+      // canvas, magnifier) lives at body level, so container
+      // fullscreen hid it entirely (reported 2026-12-28). The
+      // reader modal is fixed inset-0, so it still fills the
+      // screen exactly as before.
       if (!document.fullscreenElement) {
-        container.requestFullscreen().catch(err => console.warn(err));
+        document.documentElement.requestFullscreen().catch(err => console.warn(err));
       } else {
         document.exitFullscreen();
       }
@@ -8568,6 +8572,18 @@ font-family: var(--font-num) !important;
     }
 
     function annReaderOpened() {
+      // The editor magnifier clones body > main (the host structure
+      // the package was built for). The reader modal sat outside
+      // main, so the lens zoomed the portal behind the reader
+      // instead of the book page (reported 2026-12-28). Park the
+      // modal inside main once; it is fixed inset-0, so layout is
+      // unchanged, and main is only hidden on the login view where
+      // the reader cannot be open.
+      const modal = document.getElementById('modalDigitalBookReader');
+      const main = document.querySelector('body > main');
+      if (modal && main && modal.parentElement !== main && !main.classList.contains('hidden')) {
+        main.appendChild(modal);
+      }
       annEnsureEditor();
       ANN_CURRENT_PAGE_KEY = getReaderPageKey();
       annSetChromeVisible(true);
