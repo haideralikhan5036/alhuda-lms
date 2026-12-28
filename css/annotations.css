@@ -1,0 +1,14 @@
+/* LMS Annotations - minimal CSS.
+   The editor itself is styled inline; this file only adds press
+   feedback and range-input polish so it looks right in any host. */
+#library-pen-bar button:active,
+#library-editor-pen-flyout button:active,
+#library-editor-shape-flyout button:active,
+#library-editor-emoji-flyout button:active,
+#library-editor-laser-flyout button:active,
+#library-editor-magnifier-flyout button:active,
+#library-pen-fab:active { transform: scale(.92); }
+#library-pen-bar button,
+#library-pen-fab { transition: transform .08s ease; -webkit-tap-highlight-color: transparent; }
+#library-editor-pen-flyout input[type="range"],
+#library-editor-emoji-flyout input[type="range"] { accent-color: #0E4D45; }

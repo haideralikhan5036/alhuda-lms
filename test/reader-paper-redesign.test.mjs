@@ -39,12 +39,13 @@ for (const [label, seg] of [['teacher', TSEG], ['admin', ISEG], ['parent', PSEG]
   check(label + ': soft warm backdrop', seg.includes('bg-stone-900/60'));
   check(label + ': warm paper page shadow', seg.includes('rgba(74,60,35,0.35)'));
 }
-check('teacher: annotation toolbar is light too', TSEG.includes('id="readerAnnotationToolbar" class="hidden bg-[#fffdf9]'));
-check('teacher: Annotate is a solid emerald action', TSEG.includes('bg-emerald-600 hover:bg-emerald-500 text-white'));
+check('teacher: old annotation toolbar is gone (2026-12-28 replacement)', !TSEG.includes('readerAnnotationToolbar') && !TEACHER.includes('btnToggleWhiteboard'));
+check('teacher: Save Pages is a solid emerald action in the reader header', TSEG.includes('id="btnSaveAnnotatedPages"') && TSEG.includes('from-emerald-500 to-emerald-700'));
+check('teacher: reader header sits above the editor canvas so Save stays clickable', TSEG.includes('relative z-[210]'));
 check('admin/teacher: dark-select CSS no longer targets the reader',
   !INDEX.includes('#modalDigitalBookReader select') && !TEACHER.includes('#modalDigitalBookReader select'));
 check('reader structure preserved (teacher ids + handlers)',
-  TSEG.includes('id="readerPageImg"') && TSEG.includes('id="readerPageSlider"') && TSEG.includes('onclick="changeReaderPage(-1)"') && TSEG.includes('id="readerAnnotationCanvas"'));
+  TSEG.includes('id="readerPageImg"') && TSEG.includes('id="readerPageSlider"') && TSEG.includes('onclick="changeReaderPage(-1)"') && !TSEG.includes('id="readerAnnotationCanvas"'));
 check('reader structure preserved (parent ids + handlers)',
   PSEG.includes('id="parentReaderPageImg"') && PSEG.includes('onclick="parentReaderTurnLeft()"'));
 check('interactive e-Qaida stage untouched (still its own dark lab)',
@@ -84,22 +85,22 @@ check('db shim: setWorkerToken stores under the portal key, owner by default', D
 check('teacher loader: a 401 clears the dead token', fnSeg(TEACHER, 'function loadTeacherReaderPageImage', 2400).includes('window.clearWorkerTokens'));
 check('parent loader: a 401 clears the dead token', fnSeg(PARENT, 'function loadParentReaderPageImage', 2400).includes('window.clearWorkerTokens'));
 check('admin loader: a 401 clears the dead token', fnSeg(CURR, 'function loadReaderPageImage', 2400).includes('window.clearWorkerTokens'));
-const ASEG = fnSeg(TEACHER, 'id="readerAnnotationToolbar"', 9500);
-check('annotate: tool buttons are sleek white pills', ASEG.includes('rounded-full bg-white border border-stone-200 shadow-sm text-stone-600'));
-check('annotate: separators are light (no dark zinc in the toolbar)', !ASEG.includes('bg-zinc-700'));
-check('annotate: Save Page is an emerald gradient pill', ASEG.includes('bg-gradient-to-b from-emerald-500 to-emerald-700'));
-check('annotate: active tool uses a soft emerald gradient', TEACHER.includes('background: linear-gradient(180deg, #059669, #047857) !important;'));
+const ASEG = fnSeg(TEACHER, 'id="btnSaveAnnotatedPages"', 600);
+check('annotate: Save Pages is an emerald gradient pill', ASEG.includes('bg-gradient-to-b from-emerald-500 to-emerald-700'));
+check('annotate: package css + js are loaded by the teacher portal',
+  TEACHER.includes('<link rel="stylesheet" href="css/annotations.css">') && TEACHER.includes('<script src="js/annotations.js"></script>'));
+check('annotate: old tool-button CSS is gone', !TEACHER.includes('.annotation-tool-btn'));
 
 
 // ---- Annotate drawing fixes (owner report 2026-10-29, late evening) ----
-const SELSEG = fnSeg(TEACHER, 'function selectAnnotationTool', 1500);
-check('annotate: tool selection no longer paints buttons dark zinc', !SELSEG.includes('bg-zinc-800') && !SELSEG.includes('bg-zinc-700'));
-check('annotate: tool selection toggles the active class (emerald gradient CSS)', SELSEG.includes("classList.add('active')"));
-const TOGSEG = fnSeg(TEACHER, 'function toggleReaderWhiteboard', 2200);
-check('annotate: whiteboard toggle never paints the Annotate button dark', !TOGSEG.includes('bg-zinc-800'));
-const MOVESEG = fnSeg(TEACHER, "canvas.addEventListener('pointermove'", 4200);
-check('annotate: live stroke resets the transform before scaling (no dpr-squared offset)', MOVESEG.includes('if (ctx.resetTransform) ctx.resetTransform();'));
-check('annotate: stroke also ends on a window-level pointerup', TEACHER.includes("window.addEventListener('pointerup', handlePointerEnd);"));
+check('annotate: old editor engine functions are fully removed',
+  !TEACHER.includes('function selectAnnotationTool') && !TEACHER.includes('function toggleReaderWhiteboard') &&
+  !TEACHER.includes('ANNOTATION_STORE') && !TEACHER.includes('drawSingleAnnotationAction'));
+check('annotate: glue hooks wire reader open / page turn / close to the package',
+  TEACHER.includes('annReaderOpened()') && TEACHER.includes('annSyncReaderPageKey()') && TEACHER.includes('annReaderClosed()'));
+check('annotate: pen button chrome is reader-only (glue toggles package UI)',
+  TEACHER.includes('annSetChromeVisible') && TEACHER.includes("'ann-pen-fab'"));
+check('annotate: emoji catalogue is served from the site root', TEACHER.includes("emojiDataUrl: 'emoji-data.json'"));
 
 
 // ---- Reader fetch retry + technical detail (2026-10-29, late) ----

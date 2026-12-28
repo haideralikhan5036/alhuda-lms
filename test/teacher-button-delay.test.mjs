@@ -268,10 +268,10 @@ const NL = String.fromCharCode(10);
   const trials = extractFunction(TEACHER, 'loadTeacherTrialsData');
   check('trials: duplicate students fetch removed (reuses portal-load rows)',
     !trials.includes("db.from('students')") && trials.includes('ALL_TEACHER_STUDENTS_RAW'));
-  const reader = extractFunction(TEACHER, 'saveAnnotatedPages');
+  const reader = extractFunction(TEACHER, 'saveAnnotatedPagesInner');
   check('reader: page uploads run with a bounded pool (max 4 in flight), order kept per key',
-    reader.includes('Math.min(4, pageKeys.length)') && reader.includes('Promise.all(_annWorkers)')
-    && !reader.includes('for (const pageKey of pageKeys)'));
+    reader.includes('Math.min(4, alignedKeys.length)') && reader.includes('Promise.all(_annWorkers)')
+    && !reader.includes('for (const pageKey of alignedKeys)'));
   const advSubmit = extractFunction(TEACHER, 'handleAdvanceClassSubmit');
   check('advance save: success toast/close no longer await the email POST',
     advSubmit.includes('sendTeacherAdvanceClassEmail({') && !advSubmit.includes('await fetch(')
